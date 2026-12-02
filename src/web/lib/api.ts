@@ -157,7 +157,7 @@ export const api = {
 
   // Loket actions always go through the BFF; the browser never calls the
   // external host directly.
-  print: (input: { kode: string; poli: string; force?: boolean }) =>
+  print: (input: { kode: string; poli: string; force?: boolean; queue?: APMQueueResult }) =>
     request<LoketResult>("/api/print", {
       method: "POST",
       body: JSON.stringify(input),

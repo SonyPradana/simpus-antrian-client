@@ -11,7 +11,7 @@
  *   escape - ALREADY_REGISTERED -> sukses, ambil kode antrian yang sudah ada
  *   domain - sisanya -> status "gagal" + pesan
  */
-import { APMQueueResultSchema, type APMQueueBody } from "@/shared/schema";
+import { APMQueueResultSchema, type APMQueueBody, type APMQueueResult } from "@/shared/schema";
 import type { JobEvent, QueueItem } from "@/shared/types";
 import { AntrianApiError, type AntrianApi } from "./antrian";
 import type { Store } from "./db";
@@ -167,19 +167,24 @@ export class BatchExecutor {
   /**
    * Print side effect: only when the operator opted in for this row and the
    * global flag is enabled. A print failure never downgrades a successful
-   * registration.
+   * registration. The full queue result is forwarded so the print server can
+   * render the patient card without a database of its own.
    */
   private async withPrintMessage(
     item: QueueItem,
-    kode: string,
-    poli: string,
+    result: APMQueueResult | null,
     baseMessage: string,
   ): Promise<string> {
+    const kode = result?.antrian.kode ?? "";
     if (!this.options.print || !item.cetak || kode === "") return baseMessage;
     const append = (text: string) => (baseMessage === "" ? text : `${baseMessage} · ${text}`);
     try {
-      const result = await this.options.print({ kode, poli });
-      if (result.skipped) return baseMessage;
+      const printResult = await this.options.print({
+        kode,
+        poli: result?.poli.nama ?? "",
+        ...(result ? { queue: result } : {}),
+      });
+      if (printResult.skipped) return baseMessage;
       return append("Perintah cetak terkirim");
     } catch {
       return append("Perintah cetak gagal dikirim");
@@ -196,12 +201,7 @@ export class BatchExecutor {
 
     try {
       const result = await this.api.apmQueue(buildRegistrationBody(item, this.options.pcare));
-      const message = await this.withPrintMessage(
-        item,
-        result.antrian.kode,
-        result.poli.nama,
-        "",
-      );
+      const message = await this.withPrintMessage(item, result, "");
       const done = this.store.updateItem(item.id, {
         status: "sukses",
         queueCode: result.antrian.kode,
@@ -230,18 +230,16 @@ export class BatchExecutor {
         // `data` divalidasi, bukan di-cast: kontrak APM memakai bentuk queue
         // yang sama dengan response sukses.
         const parsed = APMQueueResultSchema.safeParse(error.data);
-        const kode = parsed.success ? parsed.data.antrian.kode : "";
-        const poli = parsed.success ? parsed.data.poli.nama : "";
+        const existing = parsed.success ? parsed.data : null;
         const message = await this.withPrintMessage(
           item,
-          kode,
-          poli,
+          existing,
           "pasien sudah terdaftar hari ini",
         );
         const done = this.store.updateItem(item.id, {
           status: "sukses",
-          queueCode: kode,
-          lokasi: parsed.success ? (parsed.data.lokasi ?? item.lokasi) : item.lokasi,
+          queueCode: existing?.antrian.kode ?? "",
+          lokasi: existing?.lokasi ?? item.lokasi,
           message,
           errorCode: "",
           sudah_terdaftar: true,
@@ -256,8 +254,7 @@ export class BatchExecutor {
           const result = await this.api.apmQueue(buildBlankBody(item));
           const message = await this.withPrintMessage(
             item,
-            result.antrian.kode,
-            result.poli.nama,
+            result,
             "pasien tidak ditemukan -issued sebagai pasien baru",
           );
           const done = this.store.updateItem(item.id, {

@@ -198,11 +198,16 @@ export type APMQueueResult = z.infer<typeof APMQueueResultSchema>;
  * External loket actions (Cetak Antrian / Hadir & Sinkronisasi)
  * ------------------------------------------------------------------ */
 
-/** Body of `/api/print`; `force` is forwarded to the terminal for reprints. */
+/**
+ * Body of `/api/print`. `kode` and `force` keep the old terminal contract;
+ * `queue` carries the full APM queue result so the print server can render
+ * the patient card without a database of its own.
+ */
 export const PrintRequestSchema = z.object({
   kode: z.string().min(1),
   poli: z.string().default(""),
   force: z.boolean().optional(),
+  queue: APMQueueResultSchema.optional(),
 });
 export type PrintRequest = z.infer<typeof PrintRequestSchema>;
 
