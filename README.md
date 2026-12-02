@@ -112,6 +112,11 @@ Cetak button is disabled. Hadir stays active because it uses a different
 backend. `Cetak Ulang` sends `force: true`; print server `409
 ALREADY_PRINTED` responses are treated as already recorded, not as errors.
 
+The print API contract is owned by the kiosk repo
+(`simpus-antrian-touch/docs/api.md`); the client depends on that document, so
+a future print relay can replace the direct connection by changing
+`PRINT_API_BASE_URL` alone.
+
 Details: [`.env.example`](.env.example).
 
 ## Theme

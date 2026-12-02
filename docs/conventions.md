@@ -94,6 +94,13 @@ with the browser.
   `force: true` is used only by `Cetak Ulang`. `409 ALREADY_PRINTED` is an
   idempotent success. HTTP 200 only means the command
   was accepted; it is not proof that paper was printed.
+- The print API contract is owned by the kiosk repo:
+  `simpus-antrian-touch/docs/api.md`. The client depends on that document, not
+  on the kiosk's internals — a future print relay must implement the same
+  contract, so the client keeps working by changing `PRINT_API_BASE_URL`
+  alone. Contract changes must be additive (new optional fields, new error
+  codes); unknown fields are stripped by zod and unknown codes fall back to a
+  generic message.
 - Both print and Hadir are manual only, from the Step 4 buttons. `Simpan`
   (`POST /api/queue`) never triggers either action. Neither action claims that
   paper was printed or that BPJS was updated.
