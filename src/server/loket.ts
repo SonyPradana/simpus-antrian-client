@@ -208,7 +208,14 @@ export function createLoketApi(cfg: LoketConfig, fetchImpl: FetchLike = fetch): 
             "Content-Type": "application/json",
             "X-API-Key": cfg.apiKey,
           },
-          body: JSON.stringify({ kode, force: input.force === true }),
+          body: JSON.stringify({
+            kode,
+            force: input.force === true,
+            // The print server renders the card from this data. A terminal
+            // without `queue` support rejects it with 400, so the deployment
+            // must point at the kiosk print server.
+            ...(input.queue ? { queue: input.queue } : {}),
+          }),
         },
         "PRINT_TIMEOUT",
       );

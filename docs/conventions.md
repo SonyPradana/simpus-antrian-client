@@ -86,12 +86,21 @@ APM rules that apply (server contract §2.9):
 `src/shared/loket.ts` holds the pure Hadir payload builder and validator shared
 with the browser.
 
-- Print posts `{"kode":"B001","force":false}` plus `X-API-Key` to
+- Print posts `{"kode":"B001","force":false,"queue":{...}}` plus `X-API-Key` to
   `${PRINT_API_BASE_URL}/api/print`. The legacy form endpoint was removed; the
-  terminal handles the legacy print server and the `printer = 'medium'` flag.
-  `force: true` is used only by `Cetak Ulang`. `409 ALREADY_REQUESTED` and
-  `ALREADY_PRINTED` are idempotent successes. HTTP 200 only means the command
+  print server (the kiosk, `simpus-antrian-touch`) renders the card from
+  `queue` — the full APM queue result — and prints it directly, with no
+  database and no `printer = 'medium'` flag.
+  `force: true` is used only by `Cetak Ulang`. `409 ALREADY_PRINTED` is an
+  idempotent success. HTTP 200 only means the command
   was accepted; it is not proof that paper was printed.
+- The print API contract is owned by the kiosk repo:
+  `simpus-antrian-touch/docs/api.md`. The client depends on that document, not
+  on the kiosk's internals — a future print relay must implement the same
+  contract, so the client keeps working by changing `PRINT_API_BASE_URL`
+  alone. Contract changes must be additive (new optional fields, new error
+  codes); unknown fields are stripped by zod and unknown codes fall back to a
+  generic message.
 - Both print and Hadir are manual only, from the Step 4 buttons. `Simpan`
   (`POST /api/queue`) never triggers either action. Neither action claims that
   paper was printed or that BPJS was updated.
@@ -101,9 +110,9 @@ with the browser.
   `PRINT_UNIT_ID` (`99→Pendaftaran_1`, `96→Pendaftaran_2`,
   `88→Pendaftaran_3`). HTTP 500 can still contain a success message. Retry only
   once, and only for a lost session — never after success or a 500 response.
-- `GET /api/health` checks `${PRINT_API_BASE_URL}/healthz`. When the terminal
-  is unavailable, `printBackendReady` is `false` and only Cetak is disabled;
-  Hadir is unaffected.
+- `GET /api/health` checks `${PRINT_API_BASE_URL}/healthz`. When the print
+  server is unavailable, `printBackendReady` is `false` and only Cetak is
+  disabled; Hadir is unaffected.
 - Batch jobs may print per row when the row is opted in and print is
   configured. Hadir is never part of a batch. A print failure keeps the
   registration status successful and appends a note to `message`.
@@ -119,8 +128,8 @@ overrides a variable that is already set in the shell.
 | `APM_BASE_URL` | settings | overrides the Settings base URL |
 | `APM_API_KEY` | *(empty)* | APM facade key, BFF only |
 | `AUTH_PASSWORD` | *(empty)* | enables login |
-| `PRINT_API_BASE_URL` | *(empty)* | terminal base URL; empty disables Cetak |
-| `PRINT_API_KEY` | *(empty)* | terminal API key, BFF only |
+| `PRINT_API_BASE_URL` | *(empty)* | print server (kiosk) base URL; empty disables Cetak |
+| `PRINT_API_KEY` | *(empty)* | print server API key, BFF only |
 | `HADIR_API_BASE_URL` | *(empty)* | legacy app base URL; empty disables Hadir |
 | `PRINT_ENABLED` | from URLs | explicit kill switch for both loket actions |
 | `PRINT_UNIT_ID` | `99` | selects the Hadir session data unit |

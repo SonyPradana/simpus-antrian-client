@@ -287,7 +287,7 @@ describe("BatchExecutor", () => {
     const job = store.createJob("job-print-on", "input", false);
     makeItem(store, job.id, 0, { cetak: true });
 
-    const calls: Array<{ kode: string; poli: string }> = [];
+    const calls: Array<{ kode: string; poli: string; queue?: APMQueueResult }> = [];
     const executor = new BatchExecutor(store, fakeApi(), new JobEvents(), {
       ...options,
       print: async (input) => {
@@ -298,7 +298,7 @@ describe("BatchExecutor", () => {
     await executor.run(job.id, new JobControl());
 
     const [item] = store.listItems(job.id);
-    expect(calls).toEqual([{ kode: "A002", poli: "Klaster 2 Ibu" }]);
+    expect(calls).toEqual([{ kode: "A002", poli: "Klaster 2 Ibu", queue: result("A002") }]);
     expect(item?.status).toBe("sukses");
     expect(item?.message).toBe("Perintah cetak terkirim");
   });

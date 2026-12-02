@@ -352,6 +352,8 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
       const sent = await api.print({
         kode: queue.antrian.kode,
         poli: queue.poli.nama,
+        // The print server renders the card from this data.
+        queue,
         ...(force ? { force: true } : {}),
       });
       if (sent.skipped) {
