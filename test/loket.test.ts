@@ -7,6 +7,7 @@ import {
   LoketApiError,
 } from "@/server/loket";
 import { buildLoketPayload, dataUnitFor, validateHadir } from "@/shared/loket";
+import type { PrintRequest } from "@/shared/schema";
 
 const config = {
   hadirBaseUrl: "http://example.test/antrian/index.php/Antrian",
@@ -231,6 +232,205 @@ describe("createLoketApi.print", () => {
     expect(calls[0]?.init?.method).toBe("POST");
     expect(getHeader(calls[0], "X-API-Key")).toBe("test-token");
     expect(calls[0]?.init?.body).toBe(JSON.stringify({ kode: "B001", force: false }));
+  });
+
+  test("keeps a compact queue compact", async () => {
+    const { calls, fetchImpl } = fakeFetch(
+      () => new Response(JSON.stringify({ rows_terubah: 1 })),
+    );
+    const api = createLoketApi(config, fetchImpl);
+    const queue = {
+      mode: "blank",
+      needs_registration: false,
+      poli: {
+        id: "POLI",
+        kode_antrian: "A",
+        unit_id: "99",
+        nama: "Umum",
+        kode_bpjs: "001",
+        poli_sakit: false,
+        prefix: "A",
+        total_antrian: 1,
+      },
+      dokter: {
+        kode_dokter: "DOK",
+        nama_dokter: "Dokter",
+        jam_praktek: "08:00",
+        kapasitas: 10,
+        kode_poli: "POLI",
+      },
+      antrian: {
+        kode: "B001",
+        no_urut_poli: 1,
+        no_urut: 2,
+        tanggal: "2026-12-03",
+        waktu: "08:00:00",
+        poli: "Umum",
+        dokter: "Dokter",
+        kode_dokter: "DOK",
+        menunggu_di_depan: 0,
+        sisa_kuota: 5,
+      },
+      petugas_id: "P1",
+      poscheck_id: "POS",
+      lokasi: "Puskesmas",
+      visit_id: 10,
+      dry_run: false,
+    } as NonNullable<PrintRequest["queue"]>;
+
+    await api.print({ kode: "B001", poli: "", queue });
+
+    const body = JSON.parse(String(calls[0]?.init?.body));
+    expect(body.queue).toEqual({
+      mode: "blank",
+      poli: { id: "POLI", nama: "Umum", prefix: "A" },
+      dokter: {
+        kode_dokter: "DOK",
+        nama_dokter: "Dokter",
+        jam_praktek: "08:00",
+        kapasitas: 10,
+      },
+      antrian: {
+        kode: "B001",
+        no_urut_poli: 1,
+        tanggal: "2026-12-03",
+        waktu: "08:00:00",
+        poli: "Umum",
+        dokter: "Dokter",
+        menunggu_di_depan: 0,
+        sisa_kuota: 5,
+      },
+      lokasi: "Puskesmas",
+      dry_run: false,
+    });
+    expect(body.queue).not.toHaveProperty("patient");
+    expect(body.queue).not.toHaveProperty("bpjs");
+    expect(body.queue).not.toHaveProperty("needs_registration");
+  });
+
+  test("maps a detail queue to the fields the pinned print contract accepts", async () => {
+    const { calls, fetchImpl } = fakeFetch(
+      () => new Response(JSON.stringify({ rows_terubah: 1 })),
+    );
+    const api = createLoketApi(config, fetchImpl);
+    const queue = {
+      mode: "registration",
+      needs_registration: false,
+      patient: {
+        no_rm: "RM1",
+        nama: "Pasien",
+        alamat: "Jl",
+        desa: "Desa",
+        tanggal_lahir: "1990-01-01",
+        no_bpjs: "BPJS",
+        nik: "NIK",
+        is_bpjs: true,
+        gakin: false,
+        bayar: false,
+        nama_kk: "KK",
+      },
+      bpjs: {
+        is_bpjs: true,
+        no_kartu: "KARTU",
+        sumber: "pcare",
+        terverifikasi: true,
+        aktif: true,
+        status: "aktif",
+        jenis_peserta: "PBI",
+        kelas: "3",
+        kode_provider: "PROV",
+        nama_provider: "Faskes",
+        tgl_mulai_aktif: "2020-01-01",
+        tgl_akhir_berlaku: "2030-01-01",
+        pesan: "",
+      },
+      poli: {
+        id: "POLI",
+        kode_antrian: "A",
+        unit_id: "99",
+        nama: "Umum",
+        kode_bpjs: "001",
+        poli_sakit: false,
+        prefix: "A",
+        total_antrian: 1,
+      },
+      dokter: {
+        kode_dokter: "DOK",
+        nama_dokter: "Dokter",
+        jam_praktek: "08:00",
+        kapasitas: 10,
+        kode_poli: "POLI",
+      },
+      antrian: {
+        kode: "B001",
+        no_urut_poli: 1,
+        no_urut: 2,
+        tanggal: "2026-12-03",
+        waktu: "08:00:00",
+        poli: "Umum",
+        dokter: "Dokter",
+        kode_dokter: "DOK",
+        menunggu_di_depan: 0,
+        sisa_kuota: 5,
+      },
+      petugas_id: "P1",
+      poscheck_id: "POS",
+      lokasi: "Puskesmas",
+      visit_id: 10,
+      dry_run: false,
+      sudah_terdaftar: true,
+    } as NonNullable<PrintRequest["queue"]>;
+
+    await api.print({ kode: "B001", poli: "", queue });
+
+    const body = JSON.parse(String(calls[0]?.init?.body));
+    expect(body.queue).toEqual({
+      mode: "registration",
+      patient: {
+        no_rm: "RM1",
+        nama: "Pasien",
+        alamat: "Jl",
+        desa: "Desa",
+        tanggal_lahir: "1990-01-01",
+        no_bpjs: "BPJS",
+        nik: "NIK",
+        is_bpjs: true,
+      },
+      bpjs: {
+        is_bpjs: true,
+        no_kartu: "KARTU",
+        sumber: "pcare",
+        terverifikasi: true,
+        aktif: true,
+        status: "aktif",
+        jenis_peserta: "PBI",
+        kelas: "3",
+        nama_provider: "Faskes",
+        pesan: "",
+      },
+      poli: { id: "POLI", nama: "Umum", prefix: "A" },
+      dokter: {
+        kode_dokter: "DOK",
+        nama_dokter: "Dokter",
+        jam_praktek: "08:00",
+        kapasitas: 10,
+      },
+      antrian: {
+        kode: "B001",
+        no_urut_poli: 1,
+        tanggal: "2026-12-03",
+        waktu: "08:00:00",
+        poli: "Umum",
+        dokter: "Dokter",
+        menunggu_di_depan: 0,
+        sisa_kuota: 5,
+      },
+      lokasi: "Puskesmas",
+      dry_run: false,
+      sudah_terdaftar: true,
+    });
+    expect(body.queue).not.toHaveProperty("needs_registration");
+    expect(body.queue.poli).not.toHaveProperty("kode_antrian");
   });
 
   test("sends force:true for a reprint", async () => {

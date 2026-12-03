@@ -10,7 +10,7 @@
  *   success message and a database error.
  */
 import { buildLoketPayload, dataUnitFor, validateHadir } from "@/shared/loket";
-import type { HadirRequest, PrintRequest } from "@/shared/schema";
+import type { APMQueueResult, HadirRequest, PrintRequest } from "@/shared/schema";
 
 export type LoketWarning = "log_lokal_gagal" | "pcare_sudah_terdaftar";
 
@@ -49,6 +49,71 @@ export interface LoketApi {
 }
 
 type FetchLike = typeof fetch;
+
+/**
+ * The kiosk print server pins its own `QueueResult` shape and rejects unknown
+ * fields. The BFF holds the wider APM result, so forward only the fields the
+ * print contract knows; otherwise the kiosk answers 400 INVALID_REQUEST.
+ */
+function toPrintQueue(queue: APMQueueResult): Record<string, unknown> {
+  const patient = queue.patient
+    ? {
+        no_rm: queue.patient.no_rm,
+        nama: queue.patient.nama,
+        alamat: queue.patient.alamat,
+        desa: queue.patient.desa,
+        tanggal_lahir: queue.patient.tanggal_lahir,
+        no_bpjs: queue.patient.no_bpjs,
+        nik: queue.patient.nik,
+        is_bpjs: queue.patient.is_bpjs,
+      }
+    : undefined;
+
+  const bpjs = queue.bpjs
+    ? {
+        is_bpjs: queue.bpjs.is_bpjs,
+        no_kartu: queue.bpjs.no_kartu,
+        sumber: queue.bpjs.sumber,
+        terverifikasi: queue.bpjs.terverifikasi,
+        aktif: queue.bpjs.aktif,
+        status: queue.bpjs.status,
+        jenis_peserta: queue.bpjs.jenis_peserta,
+        kelas: queue.bpjs.kelas,
+        nama_provider: queue.bpjs.nama_provider,
+        pesan: queue.bpjs.pesan,
+      }
+    : undefined;
+
+  return {
+    mode: queue.mode,
+    ...(patient ? { patient } : {}),
+    ...(bpjs ? { bpjs } : {}),
+    poli: {
+      id: queue.poli.id,
+      nama: queue.poli.nama,
+      prefix: queue.poli.prefix,
+    },
+    dokter: {
+      kode_dokter: queue.dokter.kode_dokter,
+      nama_dokter: queue.dokter.nama_dokter,
+      jam_praktek: queue.dokter.jam_praktek,
+      kapasitas: queue.dokter.kapasitas,
+    },
+    antrian: {
+      kode: queue.antrian.kode,
+      no_urut_poli: queue.antrian.no_urut_poli,
+      tanggal: queue.antrian.tanggal,
+      waktu: queue.antrian.waktu,
+      poli: queue.antrian.poli,
+      dokter: queue.antrian.dokter,
+      menunggu_di_depan: queue.antrian.menunggu_di_depan,
+      sisa_kuota: queue.antrian.sisa_kuota,
+    },
+    lokasi: queue.lokasi,
+    dry_run: queue.dry_run,
+    sudah_terdaftar: queue.sudah_terdaftar,
+  };
+}
 
 /**
  * Checks the unauthenticated terminal health endpoint. Any network error,
@@ -211,10 +276,9 @@ export function createLoketApi(cfg: LoketConfig, fetchImpl: FetchLike = fetch): 
           body: JSON.stringify({
             kode,
             force: input.force === true,
-            // The print server renders the card from this data. A terminal
-            // without `queue` support rejects it with 400, so the deployment
-            // must point at the kiosk print server.
-            ...(input.queue ? { queue: input.queue } : {}),
+            // The print server renders the card from this data. It rejects
+            // unknown fields, so send only the pinned print contract.
+            ...(input.queue ? { queue: toPrintQueue(input.queue) } : {}),
           }),
         },
         "PRINT_TIMEOUT",
