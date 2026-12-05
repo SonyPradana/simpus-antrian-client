@@ -96,7 +96,9 @@ The queue is stored in SQLite, so refreshing the browser does not clear it.
 
 Print posts JSON `{ kode, force, queue }` to `${PRINT_API_BASE_URL}/api/print`;
 the print server (the kiosk, `simpus-antrian-touch`) renders the card from
-`queue` — the full APM queue result — and prints it directly, with no database
+`queue`, but only the card fields are forwarded. The BFF trims the APM result
+with `buildPrintQueue` because the kiosk's Go decoder rejects unknown fields
+(`400 INVALID_REQUEST: unknown field ...`). It prints directly, with no database
 and no printer flag. Hadir
 still posts to `${HADIR_API_BASE_URL}/Hadir`. `unit` is hardcoded to
 `Pendaftaran` and the Hadir session data unit is derived from `PRINT_UNIT_ID`.

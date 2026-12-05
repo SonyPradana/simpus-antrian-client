@@ -9,7 +9,7 @@
  *   hydration and body-text classification; HTTP 500 can contain both a
  *   success message and a database error.
  */
-import { buildLoketPayload, dataUnitFor, validateHadir } from "@/shared/loket";
+import { buildLoketPayload, buildPrintQueue, dataUnitFor, validateHadir } from "@/shared/loket";
 import type { HadirRequest, PrintRequest } from "@/shared/schema";
 
 export type LoketWarning = "log_lokal_gagal" | "pcare_sudah_terdaftar";
@@ -211,10 +211,10 @@ export function createLoketApi(cfg: LoketConfig, fetchImpl: FetchLike = fetch): 
           body: JSON.stringify({
             kode,
             force: input.force === true,
-            // The print server renders the card from this data. A terminal
-            // without `queue` support rejects it with 400, so the deployment
-            // must point at the kiosk print server.
-            ...(input.queue ? { queue: input.queue } : {}),
+            // The print server renders the card from this data, but its Go
+            // decoder rejects unknown fields. Trim the APM result down to the
+            // fields the kiosk's QueueResult actually declares.
+            ...(input.queue ? { queue: buildPrintQueue(input.queue) } : {}),
           }),
         },
         "PRINT_TIMEOUT",

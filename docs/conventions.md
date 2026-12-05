@@ -89,8 +89,11 @@ with the browser.
 - Print posts `{"kode":"B001","force":false,"queue":{...}}` plus `X-API-Key` to
   `${PRINT_API_BASE_URL}/api/print`. The legacy form endpoint was removed; the
   print server (the kiosk, `simpus-antrian-touch`) renders the card from
-  `queue` — the full APM queue result — and prints it directly, with no
-  database and no `printer = 'medium'` flag.
+  `queue` and prints it directly, with no database and no
+  `printer = 'medium'` flag. `buildPrintQueue` (`src/shared/loket.ts`) trims
+  the APM result to the fields the kiosk's `QueueResult` declares before the
+  request is sent. The kiosk uses Go's `DisallowUnknownFields`, so forwarding
+  the full APM result fails with `400 INVALID_REQUEST: unknown field ...`.
   `force: true` is used only by `Cetak Ulang`. `409 ALREADY_PRINTED` is an
   idempotent success. HTTP 200 only means the command
   was accepted; it is not proof that paper was printed.
@@ -99,8 +102,9 @@ with the browser.
   on the kiosk's internals — a future print relay must implement the same
   contract, so the client keeps working by changing `PRINT_API_BASE_URL`
   alone. Contract changes must be additive (new optional fields, new error
-  codes); unknown fields are stripped by zod and unknown codes fall back to a
-  generic message.
+  codes); top-level unknown fields are stripped by zod, and `buildPrintQueue`
+  keeps the queue within the kiosk's strict decoder. Unknown codes fall back to
+  a generic message.
 - Both print and Hadir are manual only, from the Step 4 buttons. `Simpan`
   (`POST /api/queue`) never triggers either action. Neither action claims that
   paper was printed or that BPJS was updated.
@@ -195,6 +199,8 @@ Follow the pattern in `src/server/index.ts`:
 | Toast does not follow theme | `ThemeProvider` must be above `Toaster` (`main.tsx`). |
 | NIK broken from Excel | `normalizeIdentifier` rejects scientific notation / wrong length. |
 | `400 INVALID_INPUT` on queue | Body contains `lokasi` (or identifier in `blank` mode). Send `poscheck_id` only. |
+| `400 INVALID_REQUEST: unknown field` from print server | The queue contains a field the kiosk does not decode. Send it through `buildPrintQueue`; only add fields the kiosk's `QueueResult` declares. |
+| Cetak enabled but every print fails | `/healthz` only probes the process, not the queue contract or printer. Check the print server error code and `/api/print` response. |
 | `503 APM_NOT_CONFIGURED` | `APM_API_KEY` not set in BFF, or `MOCK_API=0` without key. |
 | All APM requests rejected 401 | `x-api-key` header wrong/empty; key must not go in settings/browser. |
 | `SQLITE_CANTOPEN` when running exe | `data/` folder missing. Since v0.1.0 `Store` creates it automatically. |
