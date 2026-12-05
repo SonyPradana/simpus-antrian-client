@@ -200,8 +200,8 @@ export type APMQueueResult = z.infer<typeof APMQueueResultSchema>;
 
 /**
  * Body of `/api/print`. `kode` and `force` keep the old terminal contract;
- * `queue` carries the full APM queue result so the print server can render
- * the patient card without a database of its own.
+ * `queue` carries the APM queue result from the browser. The BFF trims it with
+ * `buildPrintQueue` before forwarding because the kiosk rejects unknown fields.
  */
 export const PrintRequestSchema = z.object({
   kode: z.string().min(1),
