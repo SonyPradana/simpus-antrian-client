@@ -16,6 +16,9 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { describeHadirResult } from "@/shared/hadir";
+import { detectIdentifierType, normalizeIdentifier } from "@/shared/identifier";
+import { actionForLookup, identifierKey, lookupReasonLabel } from "@/shared/mode";
 import type {
   APMLookupResult,
   APMQueueBody,
@@ -24,12 +27,9 @@ import type {
   Poli,
   RegistrationOption,
 } from "@/shared/schema";
-import { detectIdentifierType, normalizeIdentifier } from "@/shared/identifier";
-import { validateHadir } from "@/shared/loket";
-import { actionForLookup, identifierKey, lookupReasonLabel } from "@/shared/mode";
 import type { IdentifierType } from "@/shared/types";
 import { manualHasUnsavedWork } from "@/shared/unsaved";
-import { ClientError, api, type HealthPayload } from "@/web/lib/api";
+import { api, ClientError, type HealthPayload } from "@/web/lib/api";
 import { IDENTIFIER_LABEL } from "@/web/lib/format";
 
 const NONE = "__none__";
@@ -39,13 +39,27 @@ type IdentifierChoice = IdentifierType | "auto";
 
 type PrintStatus = "tidak" | "terkirim" | "gagal_kirim" | "terlewat";
 type HadirStatus = "tidak" | "terkirim" | "warning" | "gagal_kirim";
-type HadirWarning = "log_lokal_gagal" | "pcare_sudah_terdaftar";
 
-const HADIR_WARNING_MESSAGE: Record<HadirWarning, string> = {
-  log_lokal_gagal: "Kehadiran terkirim, tetapi log lokal gagal disimpan — jangan klik ulang",
-  pcare_sudah_terdaftar:
-    "Kehadiran terkirim, tetapi PCARE menolak: pasien sudah terdaftar di poli yang sama hari ini — jangan klik ulang",
+/** Indonesian messages for the Hadir error codes returned by the BFF. */
+const HADIR_ERROR_MESSAGE: Record<string, string> = {
+  HADIR_BUSY: "Kehadiran sedang diproses. Coba lagi.",
+  HADIR_NOT_FOUND: "Antrian tidak ditemukan untuk hari ini.",
+  VISIT_NOT_FOUND: "Kunjungan pasien tidak ditemukan. Muat ulang data antrian.",
+  APM_NOT_CONFIGURED: "APM_API_KEY belum diset di BFF.",
+  DB_UNAVAILABLE: "Database server sedang bermasalah. Coba lagi.",
+  HADIR_TIMEOUT:
+    "Permintaan kehadiran melebihi batas waktu. Cek status kehadiran sebelum mengulang.",
+  UNAUTHORIZED: "API key APM ditolak.",
+  INVALID_INPUT: "Kode antrian tidak valid.",
 };
+
+function hadirErrorMessage(error: unknown): string {
+  if (error instanceof ClientError) {
+    return HADIR_ERROR_MESSAGE[error.code] ?? error.message;
+  }
+  if (error instanceof Error) return error.message;
+  return "Gagal mengirim perintah kehadiran";
+}
 
 function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof ClientError) return error.message;
@@ -73,9 +87,7 @@ function StepIndicator({ steps }: { steps: StepProps[] }) {
         <li key={step.step} className="flex items-center gap-2">
           <span
             className={`flex size-6 items-center justify-center rounded-full text-xs font-semibold ${
-              step.active
-                ? "bg-primary text-primary-foreground"
-                : "bg-muted text-muted-foreground"
+              step.active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
             }`}
           >
             {step.step}
@@ -129,7 +141,8 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
   const [health, setHealth] = useState<HealthPayload | null>(null);
   const [printStatus, setPrintStatus] = useState<PrintStatus>("tidak");
   const [hadirStatus, setHadirStatus] = useState<HadirStatus>("tidak");
-  const [hadirWarning, setHadirWarning] = useState<HadirWarning | null>(null);
+  const [hadirMessage, setHadirMessage] = useState("");
+  const [hadirCanRetry, setHadirCanRetry] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [sendingHadir, setSendingHadir] = useState(false);
 
@@ -179,7 +192,8 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
         setPoscheck(options.poscheck);
         setTenaga(current?.defaultTenaga || options.terpilih.petugas_id);
         const preferred =
-          current?.defaultPoscheckId && options.poscheck.some((p) => p.id === current.defaultPoscheckId)
+          current?.defaultPoscheckId &&
+          options.poscheck.some((p) => p.id === current.defaultPoscheckId)
             ? current.defaultPoscheckId
             : options.terpilih.poscheck_id || options.poscheck[0]?.id || NONE;
         setLokasiId(preferred);
@@ -212,24 +226,11 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
 
-  const detectedType = useMemo(
-    () => detectIdentifierType(identifierValue),
-    [identifierValue],
-  );
+  const detectedType = useMemo(() => detectIdentifierType(identifierValue), [identifierValue]);
   const identifierType: IdentifierType =
     identifierChoice === "auto" ? detectedType : identifierChoice;
 
   const selectedPoli = useMemo(() => poli.find((item) => item.id === poliId), [poli, poliId]);
-
-  // The BFF owns this validation too; the UI only mirrors it to disable the button.
-  const hadirValidation = useMemo(
-    () =>
-      validateHadir({
-        noKartu: result?.bpjs?.no_kartu ?? "",
-        namaProvider: result?.bpjs?.nama_provider ?? "",
-      }),
-    [result],
-  );
 
   // poli berubah -> daftar dokter berubah -> kode dokter reset
   useEffect(() => {
@@ -276,7 +277,8 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
     setIssuedCode("");
     setPrintStatus("tidak");
     setHadirStatus("tidak");
-    setHadirWarning(null);
+    setHadirMessage("");
+    setHadirCanRetry(false);
     setPrinting(false);
     setSendingHadir(false);
   }, []);
@@ -296,7 +298,8 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
     setIssuedCode("");
     setPrintStatus("tidak");
     setHadirStatus("tidak");
-    setHadirWarning(null);
+    setHadirMessage("");
+    setHadirCanRetry(false);
     setStep(2);
   };
 
@@ -312,7 +315,8 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
     setIssuedCode("");
     setPrintStatus("tidak");
     setHadirStatus("tidak");
-    setHadirWarning(null);
+    setHadirMessage("");
+    setHadirCanRetry(false);
     setStep(2);
   };
 
@@ -410,7 +414,8 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
       setIssuedCode(queue.antrian.kode);
       setPrintStatus("tidak");
       setHadirStatus("tidak");
-      setHadirWarning(null);
+      setHadirMessage("");
+      setHadirCanRetry(false);
       toast.success("Pendaftaran berhasil");
       setStep(4);
 
@@ -424,40 +429,47 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
   };
 
   const sendHadir = async () => {
-    if (!result || !hadirValidation.ok || hadirStatus !== "tidak" || sendingHadir) return;
+    if (!result || hadirStatus === "terkirim" || sendingHadir) return;
+    if (hadirStatus === "warning" && !hadirCanRetry) return;
     setSendingHadir(true);
     try {
+      const visitId = result.visit_id;
       const sent = await api.hadir({
         kode: result.antrian.kode,
-        poli: result.poli.nama || result.antrian.poli,
-        noKartu: result.bpjs?.no_kartu ?? "",
-        namaProvider: result.bpjs?.nama_provider ?? "",
+        ...(visitId !== undefined && Number.isInteger(visitId) && visitId > 0
+          ? { visit_id: visitId }
+          : {}),
       });
-      if (sent.skipped) return;
-      if (!sent.ok || sent.state !== "terkirim") {
-        setHadirStatus("gagal_kirim");
-        toast.error("Gagal mengirim perintah kehadiran");
-        return;
+
+      // HTTP 200 means the local attendance was saved; PCare detail only
+      // decides success vs warning.
+      const view = describeHadirResult(sent);
+      if (sent.warnings.length > 0) {
+        console.warn("[hadir] server warnings", sent.warnings);
       }
-      if (sent.warning) {
+      setHadirMessage(view.message);
+      setHadirCanRetry(view.canRetry);
+      if (view.level === "success") {
+        setHadirStatus("terkirim");
+        toast.success(view.message);
+      } else {
         setHadirStatus("warning");
-        setHadirWarning(sent.warning);
-        toast.warning(HADIR_WARNING_MESSAGE[sent.warning]);
-        return;
+        toast.warning(view.message);
       }
-      setHadirStatus("terkirim");
-      setHadirWarning(null);
-      toast.success(`Perintah kehadiran terkirim untuk ${result.antrian.kode}`);
     } catch (error) {
       setHadirStatus("gagal_kirim");
-      toast.error(errorMessage(error, "Gagal mengirim perintah kehadiran"));
+      setHadirCanRetry(true);
+      const message = hadirErrorMessage(error);
+      setHadirMessage(message);
+      toast.error(message);
     } finally {
       setSendingHadir(false);
     }
   };
 
   const canContinueToConfirm =
-    poliId !== NONE && (doctors.length <= 1 || doctorCode !== NONE) &&
+    poliId !== NONE &&
+    (doctors.length <= 1 || doctorCode !== NONE) &&
     !(fallback === false && !tenaga);
 
   const printStatusText = {
@@ -468,8 +480,8 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
   }[printStatus];
 
   const hadirStatusText =
-    hadirStatus === "warning" && hadirWarning
-      ? `Perintah kehadiran terkirim — ${HADIR_WARNING_MESSAGE[hadirWarning]}`
+    hadirMessage !== ""
+      ? hadirMessage
       : {
           tidak: "Kehadiran belum dikirim",
           terkirim: "Perintah kehadiran terkirim",
@@ -477,12 +489,11 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
           warning: "Perintah kehadiran terkirim",
         }[hadirStatus];
 
-  const hadirAlreadySent = hadirStatus === "terkirim" || hadirStatus === "warning";
-  const hadirDisabledReason = !hadirValidation.ok
-    ? hadirValidation.message
-    : hadirAlreadySent
-      ? "Kehadiran sudah dikirim. Jangan klik ulang."
-      : "";
+  // Full success (or a non-retryable warning) locks the button; a retryable
+  // PCare warning keeps it available so the operator can repair the sync.
+  const hadirAlreadySent =
+    hadirStatus === "terkirim" || (hadirStatus === "warning" && !hadirCanRetry);
+  const hadirDisabledReason = hadirAlreadySent ? "Kehadiran sudah dikirim. Jangan klik ulang." : "";
 
   const printDisabledReason = !health
     ? "Memeriksa status server cetak..."
@@ -507,8 +518,8 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
           <CardHeader>
             <CardTitle>Identitas pasien</CardTitle>
             <CardDescription>
-              Masukkan salah satu identitas: NIK, nomor BPJS, atau nomor rekam medis.
-              Mode Auto menebak jenisnya dari panjang nomor.
+              Masukkan salah satu identitas: NIK, nomor BPJS, atau nomor rekam medis. Mode Auto
+              menebak jenisnya dari panjang nomor.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
@@ -524,8 +535,8 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
               <span>
                 <span className="font-medium">Pasien tanpa identitas (baru)</span>
                 <span className="block text-xs text-muted-foreground">
-                  Melewati pencarian identitas. Poli & dokter dipilih di langkah berikutnya;
-                  lokasi & tenaga ikut isian di atas.
+                  Melewati pencarian identitas. Poli & dokter dipilih di langkah berikutnya; lokasi
+                  & tenaga ikut isian di atas.
                 </span>
               </span>
             </label>
@@ -539,14 +550,12 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
                     onValueChange={(value) => setIdentifierChoice(value as IdentifierChoice)}
                     className="flex flex-wrap gap-4"
                   >
-                    {(Object.keys(IDENTIFIER_CHOICE_LABEL) as IdentifierChoice[]).map(
-                      (choice) => (
-                        <label key={choice} className="flex items-center gap-2 text-sm">
-                          <RadioGroupItem value={choice} id={`id-${choice}`} />
-                          <span>{IDENTIFIER_CHOICE_LABEL[choice]}</span>
-                        </label>
-                      ),
-                    )}
+                    {(Object.keys(IDENTIFIER_CHOICE_LABEL) as IdentifierChoice[]).map((choice) => (
+                      <label key={choice} className="flex items-center gap-2 text-sm">
+                        <RadioGroupItem value={choice} id={`id-${choice}`} />
+                        <span>{IDENTIFIER_CHOICE_LABEL[choice]}</span>
+                      </label>
+                    ))}
                   </RadioGroup>
                 </fieldset>
 
@@ -871,20 +880,18 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
               {health?.hadirEnabled ? (
                 <p
                   className={
-                    hadirStatus === "gagal_kirim" ? "text-destructive" : "text-muted-foreground"
+                    hadirStatus === "gagal_kirim"
+                      ? "text-destructive"
+                      : hadirStatus === "warning"
+                        ? "text-amber-600 dark:text-amber-400"
+                        : "text-muted-foreground"
                   }
                 >
                   {hadirStatusText}
                 </p>
               ) : null}
               {health?.hadirEnabled && hadirDisabledReason ? (
-                <p
-                  className={
-                    !hadirValidation.ok ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-                  }
-                >
-                  {hadirDisabledReason}
-                </p>
+                <p className="text-xs text-muted-foreground">{hadirDisabledReason}</p>
               ) : null}
             </div>
 
@@ -909,7 +916,7 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
                 <Button
                   variant="outline"
                   onClick={() => void sendHadir()}
-                  disabled={sendingHadir || !hadirValidation.ok || hadirAlreadySent}
+                  disabled={sendingHadir || hadirAlreadySent}
                   title={hadirDisabledReason || undefined}
                 >
                   {sendingHadir ? "Mengirim..." : "Hadir & Sinkronisasi"}

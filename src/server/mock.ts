@@ -13,13 +13,7 @@
  *   - mengandung "7777"  -> ALREADY_REGISTERED
  *   - mengandung "8888"  -> QUOTA_EXCEEDED
  */
-import {
-  APMLookupResultSchema,
-  APMOptionsSchema,
-  APMQueueResultSchema,
-  DoctorSchema,
-  PoliSchema,
-} from "@/shared/schema";
+
 import type {
   APMLookupResult,
   APMOptions,
@@ -27,12 +21,22 @@ import type {
   APMQueueResult,
   Doctor,
   DoctorList,
+  HadirRequest,
+  HadirResult,
   Patient,
   PatientRef,
   Poli,
   Queue,
 } from "@/shared/schema";
-import { AntrianApiError, type AntrianApi } from "./antrian";
+import {
+  APMLookupResultSchema,
+  APMOptionsSchema,
+  APMQueueResultSchema,
+  DoctorSchema,
+  HadirResultSchema,
+  PoliSchema,
+} from "@/shared/schema";
+import { type AntrianApi, AntrianApiError } from "./antrian";
 
 const POLI = PoliSchema.array().parse([
   {
@@ -351,19 +355,33 @@ export function createMockApi(): AntrianApi {
       });
 
       if (identifier.includes("7777")) {
-        throw new AntrianApiError(
-          "ALREADY_REGISTERED",
-          409,
-          "pasien sudah terdaftar hari ini",
-          {
-            ...result,
-            antrian: { ...result.antrian, kode: "G017" },
-            sudah_terdaftar: true,
-          },
-        );
+        throw new AntrianApiError("ALREADY_REGISTERED", 409, "pasien sudah terdaftar hari ini", {
+          ...result,
+          antrian: { ...result.antrian, kode: "G017" },
+          sudah_terdaftar: true,
+        });
       }
 
       return result;
+    },
+
+    async apmHadir(body: HadirRequest): Promise<HadirResult> {
+      await delay(80);
+      if (body.kode.trim() === "") {
+        throw new AntrianApiError("INVALID_INPUT", 400, "kode is required");
+      }
+      // A code that is not a mock queue number is treated as "not found" so the
+      // UI error path can be exercised without a Go API.
+      if (!/^[A-Z]\d{3}$/.test(body.kode.trim())) {
+        throw new AntrianApiError("HADIR_NOT_FOUND", 404, "queue not found for today");
+      }
+      return HadirResultSchema.parse({
+        status: "sent",
+        local: { updated: true, kehadiran: "Hadir" },
+        pcare: { status: "synced", attempts: 1, message: "CREATED" },
+        warnings: [],
+        visit_id: body.visit_id,
+      });
     },
   };
 }
