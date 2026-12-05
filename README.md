@@ -89,29 +89,32 @@ The queue is stored in SQLite, so refreshing the browser does not clear it.
 | `AUTH_PASSWORD` | *(empty)* | enable login |
 | `PRINT_API_BASE_URL` | *(empty)* | simpus-antrian-touch base URL (print server); empty disables Cetak |
 | `PRINT_API_KEY` | *(empty)* | print server `X-API-Key` secret; BFF only |
-| `HADIR_API_BASE_URL` | *(empty)* | legacy CodeIgniter base URL; empty disables Hadir |
-| `PRINT_ENABLED` | from URLs | explicit kill switch for both loket actions |
-| `PRINT_UNIT_ID` | `99` | selects the Hadir session data unit |
-| `PRINT_TIMEOUT_MS` | `5000` | timeout per external request |
+| `PRINT_ENABLED` | `1` | global kill switch for both loket actions; `0` disables Cetak and Hadir |
+| `PRINT_TIMEOUT_MS` | `5000` | timeout per print command |
+| `HADIR_TIMEOUT_MS` | `50000` | Hadir timeout; must exceed the server's 45s route timeout |
 
 Print posts JSON `{ kode, force, queue }` to `${PRINT_API_BASE_URL}/api/print`;
 the print server (the kiosk, `simpus-antrian-touch`) renders the card from
 `queue`, but only the card fields are forwarded. The BFF trims the APM result
 with `buildPrintQueue` because the kiosk's Go decoder rejects unknown fields
 (`400 INVALID_REQUEST: unknown field ...`). It prints directly, with no database
-and no printer flag. Hadir
-still posts to `${HADIR_API_BASE_URL}/Hadir`. `unit` is hardcoded to
-`Pendaftaran` and the Hadir session data unit is derived from `PRINT_UNIT_ID`.
-Mock mode always disables both actions. Both Cetak Antrian and Hadir &
-Sinkronisasi are manual buttons in Step 4; `Simpan` only registers the patient.
-An HTTP 200 only means the command was accepted — it is not proof that paper
-was printed or BPJS was updated. Batch print is opt-in per row (checkbox or
-Excel `Cetak` column); Hadir is never batched.
+and no printer flag.
+
+Hadir goes through the BFF to the Go APM facade:
+`POST ${APM_BASE_URL}/api/v1/apm/hadir` with `{ kode, visit_id? }`. The browser
+only calls `POST /api/hadir`; the server resolves all PCare data from its own
+database, so no patient or provider fields are sent. HTTP 200 means the local
+attendance was written (or already existed) — a PCare failure (`failed`,
+`unknown`, `skipped`) is shown as a warning with a retry option, never as a
+failed Hadir request. Mock mode always disables both actions. Both Cetak Antrian
+and Hadir & Sinkronisasi are manual buttons in Step 4; `Simpan` only registers
+the patient. Batch print is opt-in per row (checkbox or Excel `Cetak` column);
+Hadir is never batched.
 
 `GET /api/health` also checks `${PRINT_API_BASE_URL}/healthz`. If the print
 server is unreachable or degraded, `printBackendReady` is `false` and only the
-Cetak button is disabled. Hadir stays active because it uses a different
-backend. `Cetak Ulang` sends `force: true`; print server `409
+Cetak button is disabled. `hadirEnabled` depends on `APM_API_KEY`, not on the
+print backend. `Cetak Ulang` sends `force: true`; print server `409
 ALREADY_PRINTED` responses are treated as already recorded, not as errors.
 
 The print API contract is owned by the kiosk repo

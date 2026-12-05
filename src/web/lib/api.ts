@@ -8,6 +8,8 @@ import type {
   APMQueueBody,
   APMQueueResult,
   DoctorList,
+  HadirRequest,
+  HadirResult,
   PatientRef,
   Poli,
 } from "@/shared/schema";
@@ -62,8 +64,6 @@ export interface HealthPayload {
 export interface LoketResult {
   ok: boolean;
   skipped?: boolean;
-  state?: "terkirim";
-  warning?: "log_lokal_gagal" | "pcare_sudah_terdaftar";
 }
 
 export const api = {
@@ -163,8 +163,8 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
-  hadir: (input: { kode: string; poli: string; noKartu: string; namaProvider: string }) =>
-    request<LoketResult>("/api/hadir", {
+  hadir: (input: HadirRequest) =>
+    request<HadirResult>("/api/hadir", {
       method: "POST",
       body: JSON.stringify(input),
     }),

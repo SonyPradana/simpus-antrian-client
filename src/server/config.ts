@@ -58,24 +58,22 @@ export const APM_BASE_URL = (process.env.APM_BASE_URL ?? "").trim();
  * Base URL of the print terminal API, for example `http://localhost:8080`.
  * The BFF appends `/api/print` and `/healthz`. Empty disables printing.
  */
-export const PRINT_API_BASE_URL = (process.env.PRINT_API_BASE_URL ?? "")
-  .trim()
-  .replace(/\/+$/, "");
+export const PRINT_API_BASE_URL = (process.env.PRINT_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
 
 /** Secret sent as `X-API-Key` to the print terminal. BFF only. */
 export const PRINT_API_KEY = (process.env.PRINT_API_KEY ?? "").trim();
 
-/** Legacy CodeIgniter base URL used by Hadir, for example
- * `http://192.168.1.99/antrian/index.php/Antrian`. Empty disables Hadir. */
-export const HADIR_API_BASE_URL = (process.env.HADIR_API_BASE_URL ?? "")
-  .trim()
-  .replace(/\/+$/, "");
-
-/** Unit id used for Hadir payloads and session data-unit selection. */
-export const PRINT_UNIT_ID = (process.env.PRINT_UNIT_ID ?? "99").trim();
+/** Timeout for a single print command to the kiosk print server. */
 export const PRINT_TIMEOUT_MS = Number(process.env.PRINT_TIMEOUT_MS ?? 5000);
 
-export const PRINT_ENABLED = bool(
-  process.env.PRINT_ENABLED,
-  PRINT_API_BASE_URL !== "" || HADIR_API_BASE_URL !== "",
-);
+/**
+ * Timeout for the Hadir call to the Go APM facade. Must exceed the server's
+ * 45s route timeout so the server can return its own error first.
+ */
+export const HADIR_TIMEOUT_MS = Number(process.env.HADIR_TIMEOUT_MS ?? 50000);
+
+/**
+ * Explicit kill switch for both loket actions. Each action still needs its own
+ * configuration: print needs a base URL and key, Hadir needs an APM key.
+ */
+export const PRINT_ENABLED = bool(process.env.PRINT_ENABLED, true);

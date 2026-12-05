@@ -82,9 +82,9 @@ APM rules that apply (server contract §2.9):
 
 ### External loket actions
 
-`LoketApi` (`src/server/loket.ts`) talks to external apps only from the BFF.
-`src/shared/loket.ts` holds the pure Hadir payload builder and validator shared
-with the browser.
+`LoketApi` (`src/server/loket.ts`) is print-only and talks to the kiosk from the
+BFF. `src/shared/loket.ts` holds the pure print queue sanitizer shared with the
+browser; `src/shared/hadir.ts` holds the pure Hadir result mapper.
 
 - Print posts `{"kode":"B001","force":false,"queue":{...}}` plus `X-API-Key` to
   `${PRINT_API_BASE_URL}/api/print`. The legacy form endpoint was removed; the
@@ -108,15 +108,30 @@ with the browser.
 - Both print and Hadir are manual only, from the Step 4 buttons. `Simpan`
   (`POST /api/queue`) never triggers either action. Neither action claims that
   paper was printed or that BPJS was updated.
-- Hadir still posts the four form fields to `${HADIR_API_BASE_URL}/Hadir`. It
-  needs `ci_session` hydration, follows the `303` redirect, and treats success
-  text in the body as authoritative. The hydration data unit is derived from
-  `PRINT_UNIT_ID` (`99→Pendaftaran_1`, `96→Pendaftaran_2`,
-  `88→Pendaftaran_3`). HTTP 500 can still contain a success message. Retry only
-  once, and only for a lost session — never after success or a 500 response.
+- Hadir goes through the BFF to the Go APM facade:
+  `POST {APM_BASE_URL}/api/v1/apm/hadir` with `{"kode":"A001","visit_id":123}`
+  and `x-api-key`. `visit_id` is optional; when supplied the server returns
+  `404 VISIT_NOT_FOUND` if it does not match a visit. The server resolves all
+  PCare data from its own database, so the browser never sends patient or
+  provider fields, and there is no session hydration, redirect following, or
+  body-text classification.
+- Hadir HTTP 200 means the local attendance was written, or was already
+  present. `status` is `sent | repaired | already_present`. `pcare.status` is
+  `synced | already_synced | duplicate | failed | unknown | skipped`. A PCare
+  failure never turns the request into an error: the UI shows a warning and
+  keeps the button enabled for `failed`, `unknown`, and `skipped` so the
+  operator can repair the sync. `describeHadirResult` (`src/shared/hadir.ts`)
+  owns that mapping; raw `warnings` are logged for support, never shown in the
+  UI.
+- Hadir retries `HADIR_BUSY` only. A timeout or lost response is ambiguous and
+  is never retried automatically; the endpoint is idempotent, so the operator
+  may click again. `HADIR_TIMEOUT_MS` (default `50000`) must exceed the
+  server's 45s route timeout so the server can return its own error first.
+  `AbortSignal.timeout` becomes `AntrianApiError("HADIR_TIMEOUT", 504)`.
 - `GET /api/health` checks `${PRINT_API_BASE_URL}/healthz`. When the print
   server is unavailable, `printBackendReady` is `false` and only Cetak is
-  disabled; Hadir is unaffected.
+  disabled. `hadirEnabled` depends on `APM_API_KEY` (`PRINT_ENABLED &&
+  !MOCK_API && APM_API_KEY !== ""`), not on the print backend.
 - Batch jobs may print per row when the row is opted in and print is
   configured. Hadir is never part of a batch. A print failure keeps the
   registration status successful and appends a note to `message`.
@@ -134,14 +149,13 @@ overrides a variable that is already set in the shell.
 | `AUTH_PASSWORD` | *(empty)* | enables login |
 | `PRINT_API_BASE_URL` | *(empty)* | print server (kiosk) base URL; empty disables Cetak |
 | `PRINT_API_KEY` | *(empty)* | print server API key, BFF only |
-| `HADIR_API_BASE_URL` | *(empty)* | legacy app base URL; empty disables Hadir |
-| `PRINT_ENABLED` | from URLs | explicit kill switch for both loket actions |
-| `PRINT_UNIT_ID` | `99` | selects the Hadir session data unit |
-| `PRINT_TIMEOUT_MS` | `5000` | timeout per external request |
+| `PRINT_ENABLED` | `1` | global kill switch for both loket actions; `0` disables Cetak and Hadir |
+| `PRINT_TIMEOUT_MS` | `5000` | timeout per print command |
+| `HADIR_TIMEOUT_MS` | `50000` | Hadir timeout; must exceed the server's 45s route timeout |
 
 The effective gates are `PRINT_ENABLED && !MOCK_API`, then `PRINT_API_BASE_URL
-!== "" && PRINT_API_KEY !== ""` for Cetak and `HADIR_API_BASE_URL !== ""` for
-Hadir. Mock is **not** part of `Settings` and is not editable from the UI; it is
+!== "" && PRINT_API_KEY !== ""` for Cetak and `APM_API_KEY !== ""` for Hadir.
+Mock is **not** part of `Settings` and is not editable from the UI; it is
 decided at process start. Mock mode always disables external loket actions.
 
 ## 4. Adding a shadcn component
@@ -202,5 +216,8 @@ Follow the pattern in `src/server/index.ts`:
 | `400 INVALID_REQUEST: unknown field` from print server | The queue contains a field the kiosk does not decode. Send it through `buildPrintQueue`; only add fields the kiosk's `QueueResult` declares. |
 | Cetak enabled but every print fails | `/healthz` only probes the process, not the queue contract or printer. Check the print server error code and `/api/print` response. |
 | `503 APM_NOT_CONFIGURED` | `APM_API_KEY` not set in BFF, or `MOCK_API=0` without key. |
+| `503 HADIR_DISABLED` | `PRINT_ENABLED=0`, `MOCK_API=1`, or `APM_API_KEY` empty; Hadir needs the APM key. |
+| `503 HADIR_BUSY` after retries | Another Hadir request holds the per-code lock; wait and click again. |
+| `504 HADIR_TIMEOUT` | The Go call exceeded `HADIR_TIMEOUT_MS`. Check attendance before retrying; do not raise the timeout above the server's route limit. |
 | All APM requests rejected 401 | `x-api-key` header wrong/empty; key must not go in settings/browser. |
 | `SQLITE_CANTOPEN` when running exe | `data/` folder missing. Since v0.1.0 `Store` creates it automatically. |
