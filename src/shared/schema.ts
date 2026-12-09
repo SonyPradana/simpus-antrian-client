@@ -195,7 +195,7 @@ export const APMQueueResultSchema = z.object({
 export type APMQueueResult = z.infer<typeof APMQueueResultSchema>;
 
 /* ------------------------------------------------------------------ *
- * External loket actions (Cetak Antrian / Hadir & Sinkronisasi)
+ * Loket actions: Cetak Antrian (print terminal) / Hadir (Go APM facade)
  * ------------------------------------------------------------------ */
 
 /**
@@ -212,14 +212,51 @@ export const PrintRequestSchema = z.object({
 export type PrintRequest = z.infer<typeof PrintRequestSchema>;
 
 /**
- * `noKartu` and `namaProvider` are used only by BFF validation; they are never
- * sent to the external endpoint.
+ * Body of `/api/hadir`. The BFF forwards `{ kode, visit_id }` to the Go APM
+ * facade; the server resolves all PCare data from its own database, so no
+ * patient or provider fields are sent from the browser.
  */
-export const HadirRequestSchema = PrintRequestSchema.extend({
-  noKartu: z.string().default(""),
-  namaProvider: z.string().default(""),
+export const HadirRequestSchema = z.object({
+  kode: z.string().min(1),
+  visit_id: z.number().int().positive().optional(),
 });
 export type HadirRequest = z.infer<typeof HadirRequestSchema>;
+
+/** Overall Hadir outcome. A PCare failure never changes this to an error. */
+export const HadirStatusSchema = z.enum(["sent", "repaired", "already_present"]);
+export type HadirStatus = z.infer<typeof HadirStatusSchema>;
+
+/** PCare pendaftaran synchronization result, separate from the local write. */
+export const HadirPCareStatusSchema = z.enum([
+  "synced",
+  "already_synced",
+  "duplicate",
+  "failed",
+  "unknown",
+  "skipped",
+]);
+export type HadirPCareStatus = z.infer<typeof HadirPCareStatusSchema>;
+
+/**
+ * Response `POST /api/v1/apm/hadir`. HTTP 200 means the local attendance was
+ * written (or was already present); `pcare.status` and `warnings` only carry
+ * follow-up detail.
+ */
+export const HadirResultSchema = z.object({
+  status: HadirStatusSchema,
+  local: z.object({
+    updated: z.boolean(),
+    kehadiran: z.string(),
+  }),
+  pcare: z.object({
+    status: HadirPCareStatusSchema,
+    attempts: z.number().int().default(0),
+    message: z.string().optional(),
+  }),
+  warnings: z.array(z.string()).default([]),
+  visit_id: z.number().optional(),
+});
+export type HadirResult = z.infer<typeof HadirResultSchema>;
 
 export const ApiErrorSchema = z.object({
   error: z.object({

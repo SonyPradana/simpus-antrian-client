@@ -19,14 +19,13 @@ import {
   APM_BASE_URL,
   DB_PATH,
   DIST_DIR,
-  HADIR_API_BASE_URL,
+  HADIR_TIMEOUT_MS,
   MOCK_API,
   PORT,
   PRINT_API_BASE_URL,
   PRINT_API_KEY,
   PRINT_ENABLED,
   PRINT_TIMEOUT_MS,
-  PRINT_UNIT_ID,
 } from "./config";
 import { Store } from "./db";
 import {
@@ -59,20 +58,18 @@ const sessions: SessionStore = createSessionStore(store);
 /** Mock codes never reach either external app. */
 const loketAktif = PRINT_ENABLED && !MOCK_API;
 const printConfigured = loketAktif && PRINT_API_BASE_URL !== "" && PRINT_API_KEY !== "";
-const hadirEnabled = loketAktif && HADIR_API_BASE_URL !== "";
+/** Hadir goes through the Go APM facade, so it only needs the APM key. */
+const hadirEnabled = loketAktif && APM_API_KEY !== "";
 
-const loketApi: LoketApi =
-  printConfigured || hadirEnabled
-    ? createLoketApi({
-        hadirBaseUrl: HADIR_API_BASE_URL,
-        printBaseUrl: PRINT_API_BASE_URL,
-        apiKey: PRINT_API_KEY,
-        unitId: PRINT_UNIT_ID,
-        timeoutMs: PRINT_TIMEOUT_MS,
-      })
-    : createDisabledLoketApi();
+const loketApi: LoketApi = printConfigured
+  ? createLoketApi({
+      printBaseUrl: PRINT_API_BASE_URL,
+      apiKey: PRINT_API_KEY,
+      timeoutMs: PRINT_TIMEOUT_MS,
+    })
+  : createDisabledLoketApi();
 
-/** Only Cetak depends on the print terminal; Hadir uses the legacy app. */
+/** Only Cetak depends on the print terminal; Hadir uses the Go APM facade. */
 async function printBackendReady(): Promise<boolean> {
   if (!printConfigured) return false;
   return isPrintBackendReady({
@@ -98,7 +95,9 @@ function getApi(): AntrianApi {
   if (!apiCache || apiCache.key !== key) {
     apiCache = {
       key,
-      api: MOCK_API ? createMockApi() : createAntrianApi(baseUrl, APM_API_KEY),
+      api: MOCK_API
+        ? createMockApi()
+        : createAntrianApi(baseUrl, APM_API_KEY, { hadirTimeoutMs: HADIR_TIMEOUT_MS }),
     };
     store.clearCache();
   }
@@ -321,6 +320,11 @@ const app = new Elysia()
   })
 
   .post("/api/hadir", async ({ body, status }) => {
+    if (!hadirEnabled) {
+      return status(503, {
+        error: { code: "HADIR_DISABLED", message: "aksi hadir dinonaktifkan" },
+      });
+    }
     const parsed = HadirRequestSchema.safeParse(body);
     if (!parsed.success) {
       return status(400, {
@@ -328,12 +332,9 @@ const app = new Elysia()
       });
     }
     try {
-      return { data: await loketApi.hadir(parsed.data) };
+      return { data: await getApi().apmHadir(parsed.data) };
     } catch (error) {
-      const failure = loketError(error);
-      return status(failure.status, {
-        error: { code: failure.code, message: failure.message },
-      });
+      return status(errorStatus(error), { error: errorPayload(error) });
     }
   })
 
@@ -586,6 +587,12 @@ if (!MOCK_API && APM_API_KEY === "") {
   console.warn("[antrian] APM_API_KEY kosong - facade /api/v1/apm/* akan menolak request");
 }
 console.log(`[antrian] print       ${printConfigured ? PRINT_API_BASE_URL : "disabled"}`);
-console.log(`[antrian] hadir       ${hadirEnabled ? HADIR_API_BASE_URL : "disabled"}`);
+console.log(
+  `[antrian] hadir       ${
+    hadirEnabled
+      ? `${APM_BASE_URL || store.getSettings().apiBaseUrl}/api/v1/apm/hadir`
+      : "disabled"
+  }`,
+);
 
 export type { Job };

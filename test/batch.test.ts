@@ -1,8 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { BatchExecutor, JobControl, JobEvents, buildBlankBody, buildRegistrationBody } from "@/server/batch";
-import { AntrianApiError, type AntrianApi } from "@/server/antrian";
+import { type AntrianApi, AntrianApiError } from "@/server/antrian";
+import {
+  BatchExecutor,
+  buildBlankBody,
+  buildRegistrationBody,
+  JobControl,
+  JobEvents,
+} from "@/server/batch";
 import { Store } from "@/server/db";
-import { APMQueueResultSchema, type APMQueueBody, type APMQueueResult } from "@/shared/schema";
+import { type APMQueueBody, type APMQueueResult, APMQueueResultSchema } from "@/shared/schema";
 import type { QueueItem } from "@/shared/types";
 
 function newStore(): Store {
@@ -61,6 +67,7 @@ function fakeApi(behaviour: (body: APMQueueBody) => void = () => {}): AntrianApi
     listDoctors: notUsed,
     apmOptions: notUsed,
     apmLookup: notUsed,
+    apmHadir: notUsed,
     apmQueue: async (body) => {
       behaviour(body);
       return result(body.mode === "blank" ? "A001" : "A002", body.mode);
