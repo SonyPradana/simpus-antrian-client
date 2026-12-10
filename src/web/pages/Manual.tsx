@@ -698,7 +698,7 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
                 <Skeleton className="h-9 w-full" />
               ) : poli.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  Tidak ada poli aktif. Periksa koneksi ke Go API.
+                  Tidak ada poli aktif. Periksa koneksi ke server.
                 </p>
               ) : (
                 <Select value={poliId} onValueChange={setPoliId}>

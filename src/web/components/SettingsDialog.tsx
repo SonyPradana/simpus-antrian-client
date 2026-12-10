@@ -1,5 +1,5 @@
+import { Loader2, Play, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { Settings2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +31,7 @@ export function SettingsDialog() {
   const [petugas, setPetugas] = useState<RegistrationOption[]>([]);
   const [poscheck, setPoscheck] = useState<RegistrationOption[]>([]);
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState<"server" | "print" | null>(null);
 
   const load = useCallback(async () => {
     const current = await api.getSettings();
@@ -46,7 +47,7 @@ export function SettingsDialog() {
         defaultTenaga: current.defaultTenaga || options.terpilih.petugas_id,
       });
     } catch {
-      // options gagal (mis. Go API belum hidup) - settings tetap bisa disimpan
+      // options gagal (mis. server belum hidup) - settings tetap bisa disimpan
     }
   }, []);
 
@@ -71,6 +72,34 @@ export function SettingsDialog() {
     }
   };
 
+  const testServer = async () => {
+    if (!settings) return;
+    setTesting("server");
+    try {
+      const result = await api.checkServerHealth(settings.apiBaseUrl);
+      if (result.ok) toast.success(`Server siap: ${result.baseUrl}`);
+      else toast.error(`Server tidak terjangkau: ${result.baseUrl}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "gagal mengecek server");
+    } finally {
+      setTesting(null);
+    }
+  };
+
+  const testPrint = async () => {
+    if (!settings) return;
+    setTesting("print");
+    try {
+      const result = await api.checkPrintHealth(settings.printApiBaseUrl);
+      if (result.ok) toast.success(`Print server siap: ${result.baseUrl}`);
+      else toast.error(`Print server tidak terjangkau: ${result.baseUrl}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "gagal mengecek print server");
+    } finally {
+      setTesting(null);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -92,31 +121,66 @@ export function SettingsDialog() {
             <section className="space-y-3">
               <h3 className="text-sm font-semibold">Koneksi</h3>
               <div className="space-y-1.5">
-                <Label htmlFor="apiBaseUrl">Base URL Go API</Label>
-                <Input
-                  id="apiBaseUrl"
-                  value={settings.apiBaseUrl}
-                  onChange={(event) => patch({ apiBaseUrl: event.target.value })}
-                  placeholder="http://localhost:8080"
-                />
+                <Label htmlFor="apiBaseUrl">Base URL Server</Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="apiBaseUrl"
+                    className="flex-1"
+                    value={settings.apiBaseUrl}
+                    onChange={(event) => patch({ apiBaseUrl: event.target.value })}
+                    placeholder="http://localhost:8080"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    onClick={testServer}
+                    disabled={testing !== null}
+                    aria-label="Tes koneksi server"
+                    title="Tes koneksi server"
+                  >
+                    {testing === "server" ? <Loader2 className="animate-spin" /> : <Play />}
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Klik segitiga untuk cek <code>/healthz</code> di server; key APM tidak ikut diuji.
+                  Kalau <code>APM_BASE_URL</code> diisi di env, nilai env yang dipakai.
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="printApiBaseUrl">Base URL Print Server</Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="printApiBaseUrl"
+                    className="flex-1"
+                    value={settings.printApiBaseUrl}
+                    onChange={(event) => patch({ printApiBaseUrl: event.target.value })}
+                    placeholder="http://localhost:8081"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    onClick={testPrint}
+                    disabled={testing !== null}
+                    aria-label="Tes koneksi print server"
+                    title="Tes koneksi print server"
+                  >
+                    {testing === "print" ? <Loader2 className="animate-spin" /> : <Play />}
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Klik segitiga untuk cek <code>/healthz</code>. Kalau{" "}
+                  <code>PRINT_API_BASE_URL</code> diisi di env, nilai env yang dipakai.
+                </p>
               </div>
               <p className="text-xs text-muted-foreground">
-                API key APM dibaca dari env <code>APM_API_KEY</code> di BFF. Key tidak disimpan
-                di browser maupun SQLite.
+                API key APM dan print (<code>APM_API_KEY</code>, <code>PRINT_API_KEY</code>) dibaca
+                dari env BFF. Key tidak disimpan di browser maupun SQLite.
               </p>
               <p className="text-xs text-muted-foreground">
-                Mode mock dikonfigurasi lewat environment BFF (<code>MOCK_API=1</code>), bukan
-                dari browser.
-              </p>
-            </section>
-
-            <Separator />
-
-            <section className="space-y-3">
-              <h3 className="text-sm font-semibold">Verifikasi BPJS (PCare)</h3>
-              <p className="text-xs text-muted-foreground">
-                Pencarian pasien tidak memanggil PCare. Registrasi selalu memverifikasi BPJS
-                supaya kolom &quot;Nama Faskes&quot; terisi.
+                Mode mock dikonfigurasi lewat environment BFF (<code>MOCK_API=1</code>), bukan dari
+                browser.
               </p>
             </section>
 

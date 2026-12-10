@@ -1,5 +1,5 @@
 /**
- * Tipe milik client (bukan dari Go API). Lihat docs/conventions.md §1.1.
+ * Tipe milik client (bukan dari server). Lihat docs/conventions.md §1.1.
  */
 import type { IdentifierType, ItemStatus, JobSource, JobState } from "./schema";
 
@@ -40,8 +40,10 @@ export interface Job {
 }
 
 export interface Settings {
-  /** base URL Go API, mis. http://localhost:8080 */
+  /** base URL server, mis. http://localhost:8080 */
   apiBaseUrl: string;
+  /** base URL print server (simpus-antrian-touch), mis. http://localhost:8081 */
+  printApiBaseUrl: string;
   /** poscheck id default - nama lokasi selalu diambil dari server */
   defaultPoscheckId: string;
   defaultTenaga: string;

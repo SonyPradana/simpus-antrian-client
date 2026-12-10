@@ -65,7 +65,7 @@ const LABEL: Record<IdentifierType, string> = {
 
 /**
  * Bersihkan lalu validasi. Selalu dipanggil sebelum nilai masuk ke tabel
- * antrian atau ke request Go API.
+ * antrian atau ke request server.
  */
 export function normalizeIdentifier(type: IdentifierType, raw: string): IdentifierResult {
   const input = raw.trim();
