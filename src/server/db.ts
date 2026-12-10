@@ -116,6 +116,7 @@ function toItem(row: ItemRow): QueueItem {
 
 export const DEFAULT_SETTINGS: Settings = {
   apiBaseUrl: "http://localhost:8080",
+  printApiBaseUrl: "",
   defaultPoscheckId: "",
   defaultTenaga: "",
 };
@@ -159,6 +160,7 @@ export class Store {
       const parsed = JSON.parse(row.value) as Partial<Settings>;
       return {
         apiBaseUrl: parsed.apiBaseUrl ?? DEFAULT_SETTINGS.apiBaseUrl,
+        printApiBaseUrl: parsed.printApiBaseUrl ?? DEFAULT_SETTINGS.printApiBaseUrl,
         defaultPoscheckId: parsed.defaultPoscheckId ?? DEFAULT_SETTINGS.defaultPoscheckId,
         defaultTenaga: parsed.defaultTenaga ?? DEFAULT_SETTINGS.defaultTenaga,
       };

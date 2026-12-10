@@ -104,7 +104,7 @@ export function createLoketApi(cfg: LoketConfig, fetchImpl: FetchLike = fetch): 
         throw new LoketApiError(
           "PRINT_NOT_CONFIGURED",
           502,
-          "PRINT_API_BASE_URL atau PRINT_API_KEY belum diisi",
+          "URL print server (Pengaturan/PRINT_API_BASE_URL) atau PRINT_API_KEY belum diisi",
         );
       }
 

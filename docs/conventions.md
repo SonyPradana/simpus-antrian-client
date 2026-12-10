@@ -52,12 +52,12 @@ test for it.
 ## 3. Data flow
 
 ```
-UI (web/) -> /api/* (BFF Elysia) -> AntrianApi -> Go API
+UI (web/) -> /api/* (BFF Elysia) -> AntrianApi -> server
                                     \-> mock (MOCK_API=1)
                                     \-> LoketApi -> external queue app
 ```
 
-The browser **never** calls the Go API directly. Everything goes through the
+The browser **never** calls the server directly. Everything goes through the
 BFF so that: no CORS is needed, the API key does not leak, and batch status can
 be stored in SQLite.
 
@@ -128,10 +128,13 @@ browser; `src/shared/hadir.ts` holds the pure Hadir result mapper.
   may click again. `HADIR_TIMEOUT_MS` (default `50000`) must exceed the
   server's 45s route timeout so the server can return its own error first.
   `AbortSignal.timeout` becomes `AntrianApiError("HADIR_TIMEOUT", 504)`.
-- `GET /api/health` checks `${PRINT_API_BASE_URL}/healthz`. When the print
+- `GET /api/health` checks the effective print server URL + `/healthz`. When the print
   server is unavailable, `printBackendReady` is `false` and only Cetak is
   disabled. `hadirEnabled` depends on `APM_API_KEY` (`PRINT_ENABLED &&
   !MOCK_API && APM_API_KEY !== ""`), not on the print backend.
+- `POST /api/server/health` and `POST /api/print/health` probe the URL typed in
+  Pengaturan (before saving). They accept only `http://`/`https://` and do not
+  persist anything.
 - Batch jobs may print per row when the row is opted in and print is
   configured. Hadir is never part of a batch. A print failure keeps the
   registration status successful and appends a note to `message`.
@@ -143,18 +146,19 @@ overrides a variable that is already set in the shell.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MOCK_API` | `0` | `1` = fixture, `0` = real Go API |
+| `MOCK_API` | `0` | `1` = fixture, `0` = real server |
 | `APM_BASE_URL` | settings | overrides the Settings base URL |
 | `APM_API_KEY` | *(empty)* | APM facade key, BFF only |
 | `AUTH_PASSWORD` | *(empty)* | enables login |
-| `PRINT_API_BASE_URL` | *(empty)* | print server (kiosk) base URL; empty disables Cetak |
+| `PRINT_API_BASE_URL` | settings | print server (kiosk) base URL; overrides Settings; empty in both disables Cetak |
 | `PRINT_API_KEY` | *(empty)* | print server API key, BFF only |
 | `PRINT_ENABLED` | `1` | global kill switch for both loket actions; `0` disables Cetak and Hadir |
 | `PRINT_TIMEOUT_MS` | `5000` | timeout per print command |
 | `HADIR_TIMEOUT_MS` | `50000` | Hadir timeout; must exceed the server's 45s route timeout |
 
-The effective gates are `PRINT_ENABLED && !MOCK_API`, then `PRINT_API_BASE_URL
-!== "" && PRINT_API_KEY !== ""` for Cetak and `APM_API_KEY !== ""` for Hadir.
+The effective gates are `PRINT_ENABLED && !MOCK_API`, then a non-empty print
+server URL (`PRINT_API_BASE_URL`, otherwise the Settings value) with
+`PRINT_API_KEY !== ""` for Cetak, and `APM_API_KEY !== ""` for Hadir.
 Mock is **not** part of `Settings` and is not editable from the UI; it is
 decided at process start. Mock mode always disables external loket actions.
 
@@ -177,7 +181,7 @@ Follow the pattern in `src/server/index.ts`:
 1. Validate the body with a `t` schema as the second argument
    (`{ body: SomeSchema }`).
 2. Reply `{ data }` on success, `{ error: { code, message } }` on failure.
-3. Forward the HTTP status from the Go API via the `errorStatus(error)` helper.
+3. Forward the HTTP status from the server via the `errorStatus(error)` helper.
 4. Do not throw to Elysia for domain errors — return the envelope.
 
 ## 6. Theme

@@ -1,11 +1,11 @@
 /**
- * Client HTTP ke Go API + seam "swap R" (docs/conventions.md §9).
+ * Client HTTP ke server + seam "swap R" (docs/conventions.md §9).
  *
  * `AntrianApi` adalah antarmuka. Ada dua implementasi:
  *  - `createAntrianApi()` -> HTTP ke facade `/api/v1/apm/*`
  *  - `createMockApi()`    -> fixture lokal (src/server/mock.ts)
  *
- * Catatan: TIDAK ada request ke Go API yang dieksekusi di repo ini kecuali
+ * Catatan: TIDAK ada request ke server yang dieksekusi di repo ini kecuali
  * `MOCK_API=0` diset eksplisit di environment BFF.
  */
 import type { z } from "zod";
@@ -41,7 +41,7 @@ export interface AntrianApi {
   apmHadir(body: HadirRequest): Promise<HadirResult>;
 }
 
-/** Error terstruktur dari Go API. `data` dipakai untuk ALREADY_REGISTERED. */
+/** Error terstruktur dari server. `data` dipakai untuk ALREADY_REGISTERED. */
 export class AntrianApiError extends Error {
   readonly code: string;
   readonly status: number;
@@ -66,6 +66,32 @@ const MAX_ATTEMPTS = 3;
 
 /** Default Hadir timeout: must exceed the server's 45s route timeout. */
 export const DEFAULT_HADIR_TIMEOUT_MS = 50_000;
+
+/** The server health probe must fail fast; it runs from the settings dialog. */
+export const DEFAULT_SERVER_HEALTH_TIMEOUT_MS = 5_000;
+
+/**
+ * Checks the unauthenticated `GET /healthz` of the server. The APM key is
+ * not needed here; a wrong key still shows up on the first real APM request.
+ */
+export async function isServerBackendReady(
+  baseUrl: string,
+  options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): Promise<boolean> {
+  if (baseUrl === "") return false;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_SERVER_HEALTH_TIMEOUT_MS;
+  try {
+    const response = await fetchImpl(`${baseUrl}/healthz`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) return false;
+    const body = (await response.json()) as { status?: unknown };
+    return body.status === "ok";
+  } catch {
+    return false;
+  }
+}
 
 function isNetworkError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;

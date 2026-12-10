@@ -2,7 +2,7 @@
  * BFF (backend-for-frontend) - Bun/Elysia.
  *
  * Tugas server ini:
- *  1. menjadi proxy ke Go API (Go API tidak diekspos ke browser)
+ *  1. menjadi proxy ke server (server tidak diekspos ke browser)
  *  2. menyimpan antrian batch di SQLite (bertahan saat browser refresh)
  *  3. menjalankan batch executor (sequential) + push status via SSE
  *  4. menyajikan UI hasil build Vite
@@ -11,7 +11,12 @@ import { existsSync } from "node:fs";
 import { staticPlugin } from "@elysiajs/static";
 import { Elysia, t } from "elysia";
 import { z } from "zod";
-import { AntrianApiError, createAntrianApi, type AntrianApi } from "./antrian";
+import {
+  AntrianApiError,
+  createAntrianApi,
+  isServerBackendReady,
+  type AntrianApi,
+} from "./antrian";
 import { SESSION_COOKIE, createSessionStore, type SessionStore } from "./auth";
 import { BatchExecutor, JobControl, JobEvents } from "./batch";
 import {
@@ -57,23 +62,33 @@ const sessions: SessionStore = createSessionStore(store);
 
 /** Mock codes never reach either external app. */
 const loketAktif = PRINT_ENABLED && !MOCK_API;
-const printConfigured = loketAktif && PRINT_API_BASE_URL !== "" && PRINT_API_KEY !== "";
 /** Hadir goes through the Go APM facade, so it only needs the APM key. */
 const hadirEnabled = loketAktif && APM_API_KEY !== "";
 
-const loketApi: LoketApi = printConfigured
-  ? createLoketApi({
-      printBaseUrl: PRINT_API_BASE_URL,
-      apiKey: PRINT_API_KEY,
-      timeoutMs: PRINT_TIMEOUT_MS,
-    })
-  : createDisabledLoketApi();
+/** Env wins over the value saved in Settings, same as the server base URL. */
+function getPrintBaseUrl(): string {
+  return (PRINT_API_BASE_URL || store.getSettings().printApiBaseUrl).trim().replace(/\/+$/, "");
+}
+
+function printConfigured(): boolean {
+  return loketAktif && getPrintBaseUrl() !== "" && PRINT_API_KEY !== "";
+}
+
+function getLoketApi(): LoketApi {
+  const baseUrl = getPrintBaseUrl();
+  if (!loketAktif || baseUrl === "" || PRINT_API_KEY === "") return createDisabledLoketApi();
+  return createLoketApi({
+    printBaseUrl: baseUrl,
+    apiKey: PRINT_API_KEY,
+    timeoutMs: PRINT_TIMEOUT_MS,
+  });
+}
 
 /** Only Cetak depends on the print terminal; Hadir uses the Go APM facade. */
 async function printBackendReady(): Promise<boolean> {
-  if (!printConfigured) return false;
+  if (!printConfigured()) return false;
   return isPrintBackendReady({
-    printBaseUrl: PRINT_API_BASE_URL,
+    printBaseUrl: getPrintBaseUrl(),
     timeoutMs: PRINT_TIMEOUT_MS,
   });
 }
@@ -82,15 +97,19 @@ async function printBackendReady(): Promise<boolean> {
 
 let apiCache: { key: string; api: AntrianApi } | null = null;
 
+/** Env wins over the value saved in Settings. */
+function getApiBaseUrl(): string {
+  return (APM_BASE_URL || store.getSettings().apiBaseUrl).trim().replace(/\/+$/, "");
+}
+
 /**
  * API aktif ditentukan environment, bukan settings di browser/SQLite.
- * `MOCK_API=1` -> fixture lokal; selain itu -> HTTP ke Go API.
+ * `MOCK_API=1` -> fixture lokal; selain itu -> HTTP ke server.
  *
  * Key APM hanya dibaca dari env BFF; tidak pernah dikirim ke browser.
  */
 function getApi(): AntrianApi {
-  const settings = store.getSettings();
-  const baseUrl = APM_BASE_URL || settings.apiBaseUrl;
+  const baseUrl = getApiBaseUrl();
   const key = `${MOCK_API ? "mock" : "http"}:${baseUrl}:${APM_API_KEY ? "key" : "nokey"}`;
   if (!apiCache || apiCache.key !== key) {
     apiCache = {
@@ -146,13 +165,23 @@ function errorPayload(error: unknown) {
   };
 }
 
-/** Teruskan status HTTP dari Go API supaya BFF tidak salah kode. */
+/** Teruskan status HTTP dari server supaya BFF tidak salah kode. */
 function errorStatus(error: unknown): number {
   if (error instanceof AntrianApiError) return error.status;
   return 500;
 }
 
-/** Loket actions have their own codes and do not inherit Go API errors. */
+/** Only http/https URLs may be probed from the settings dialog. */
+function isValidHttpUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/** Loket actions have their own codes and do not inherit server errors. */
 function loketError(error: unknown) {
   if (error instanceof LoketApiError) {
     return { status: error.status, code: error.code, message: error.message };
@@ -245,7 +274,7 @@ const app = new Elysia()
         mock: MOCK_API,
         apmConfigured: APM_API_KEY !== "",
         printBackendReady: ready,
-        printEnabled: printConfigured && ready,
+        printEnabled: printConfigured() && ready,
         hadirEnabled,
       },
     };
@@ -310,13 +339,68 @@ const app = new Elysia()
       });
     }
     try {
-      return { data: await loketApi.print(parsed.data) };
+      return { data: await getLoketApi().print(parsed.data) };
     } catch (error) {
       const failure = loketError(error);
       return status(failure.status, {
         error: { code: failure.code, message: failure.message },
       });
     }
+  })
+
+  .post("/api/print/health", async ({ body, status }) => {
+    const parsed = z.object({ baseUrl: z.string().optional() }).safeParse(body ?? {});
+    if (!parsed.success) {
+      return status(400, { error: { code: "INVALID_INPUT", message: "URL tidak valid" } });
+    }
+
+    const input = (parsed.data.baseUrl ?? "").trim().replace(/\/+$/, "");
+    const baseUrl = input || getPrintBaseUrl();
+    if (baseUrl === "") {
+      return status(400, {
+        error: { code: "PRINT_NOT_CONFIGURED", message: "URL print server belum diisi" },
+      });
+    }
+    if (!isValidHttpUrl(baseUrl)) {
+      return status(400, {
+        error: {
+          code: "PRINT_URL_INVALID",
+          message: "URL print server harus memakai http:// atau https://",
+        },
+      });
+    }
+
+    const ready = await isPrintBackendReady({
+      printBaseUrl: baseUrl,
+      timeoutMs: PRINT_TIMEOUT_MS,
+    });
+    return { data: { ok: ready, baseUrl } };
+  })
+
+  .post("/api/server/health", async ({ body, status }) => {
+    const parsed = z.object({ baseUrl: z.string().optional() }).safeParse(body ?? {});
+    if (!parsed.success) {
+      return status(400, { error: { code: "INVALID_INPUT", message: "URL tidak valid" } });
+    }
+
+    const input = (parsed.data.baseUrl ?? "").trim().replace(/\/+$/, "");
+    const baseUrl = input || getApiBaseUrl();
+    if (baseUrl === "") {
+      return status(400, {
+        error: { code: "SERVER_NOT_CONFIGURED", message: "URL server belum diisi" },
+      });
+    }
+    if (!isValidHttpUrl(baseUrl)) {
+      return status(400, {
+        error: {
+          code: "SERVER_URL_INVALID",
+          message: "URL server harus memakai http:// atau https://",
+        },
+      });
+    }
+
+    const ready = await isServerBackendReady(baseUrl);
+    return { data: { ok: ready, baseUrl } };
   })
 
   .post("/api/hadir", async ({ body, status }) => {
@@ -365,6 +449,7 @@ const app = new Elysia()
     const parsed = z
       .object({
         apiBaseUrl: z.string().optional(),
+        printApiBaseUrl: z.string().optional(),
         defaultPoscheckId: z.string().optional(),
         defaultTenaga: z.string().optional(),
       })
@@ -476,7 +561,7 @@ const app = new Elysia()
       // Registrasi selalu verifikasi BPJS supaya "Nama Faskes" terisi.
       pcare: true,
       // Hadir is never batched; print is opt-in per row.
-      print: printConfigured ? (input) => loketApi.print(input) : undefined,
+      print: printConfigured() ? (input) => getLoketApi().print(input) : undefined,
     });
 
     const promise = executor.run(params.id, control).finally(() => {
@@ -577,21 +662,15 @@ app.listen(PORT);
 console.log(`[antrian] BFF listen :${PORT}`);
 console.log(`[antrian] db         ${DB_PATH}`);
 console.log(
-  `[antrian] api        ${
-    MOCK_API
-      ? "MOCK (tidak menyentuh Go API)"
-      : APM_BASE_URL || store.getSettings().apiBaseUrl
-  }`,
+  `[antrian] api        ${MOCK_API ? "MOCK (tidak menyentuh server)" : getApiBaseUrl()}`,
 );
 if (!MOCK_API && APM_API_KEY === "") {
   console.warn("[antrian] APM_API_KEY kosong - facade /api/v1/apm/* akan menolak request");
 }
-console.log(`[antrian] print       ${printConfigured ? PRINT_API_BASE_URL : "disabled"}`);
+console.log(`[antrian] print       ${printConfigured() ? getPrintBaseUrl() : "disabled"}`);
 console.log(
   `[antrian] hadir       ${
-    hadirEnabled
-      ? `${APM_BASE_URL || store.getSettings().apiBaseUrl}/api/v1/apm/hadir`
-      : "disabled"
+    hadirEnabled ? `${getApiBaseUrl()}/api/v1/apm/hadir` : "disabled"
   }`,
 );
 

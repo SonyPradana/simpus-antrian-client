@@ -1,7 +1,7 @@
 /**
  * Kontrak executable - terjemahan langsung `docs/conventions.md` Section 2.
  *
- * ATURAN: file ini adalah SATU-SATUNYA sumber kebenaran bentuk data dari Go API.
+ * ATURAN: file ini adalah SATU-SATUNYA sumber kebenaran bentuk data dari server.
  * Kalau ada perubahan di sisi server, ubah di sini DAN di `docs/conventions.md`.
  * Jangan pernah hand-roll parsing response di tempat lain.
  *
@@ -11,7 +11,7 @@
 import { z } from "zod";
 
 /* ------------------------------------------------------------------ *
- * Response Go API (read-only, dibekukan - lihat docs/conventions.md §2)
+ * Response server (read-only, dibekukan - lihat docs/conventions.md §2)
  * ------------------------------------------------------------------ */
 
 export const PoliSchema = z.object({
@@ -273,7 +273,7 @@ export function envelope<T extends z.ZodType>(schema: T) {
 }
 
 /* ------------------------------------------------------------------ *
- * Request body ke Go API (ditulis client)
+ * Request body ke server (ditulis client)
  * ------------------------------------------------------------------ */
 
 export const IdentifierTypeSchema = z.enum(["nik", "bpjs", "no_rm"]);

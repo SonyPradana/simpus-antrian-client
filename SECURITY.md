@@ -27,7 +27,7 @@ key, then report it.
 
 - The BFF uses an `HttpOnly` + `SameSite=Lax` session cookie when
   `AUTH_PASSWORD` is set.
-- Every call to the Go server goes through the BFF; the API key is never sent
+- Every call to the server goes through the BFF; the API key is never sent
   to the browser.
-- Mock mode is opt-in through `MOCK_API=1`. The default is the real Go API, so
+- Mock mode is opt-in through `MOCK_API=1`. The default is the real server, so
   a production deploy never silently serves fixture data.

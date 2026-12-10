@@ -137,7 +137,7 @@ export function App() {
               <Badge
                 variant="outline"
                 className="border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                title="Mode mock: data contoh, tidak mengirim apa pun ke Go API"
+                title="Mode mock: data contoh, tidak mengirim apa pun ke server"
               >
                 MOCK
               </Badge>

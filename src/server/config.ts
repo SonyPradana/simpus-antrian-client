@@ -49,14 +49,15 @@ export const DIST_DIR = path.join(process.cwd(), "dist");
 export const APM_API_KEY = (process.env.APM_API_KEY ?? "").trim();
 export const AUTH_PASSWORD = (process.env.AUTH_PASSWORD ?? "").trim();
 
-/** Base URL Go API. Env menang atas nilai yang tersimpan di settings. */
+/** Base URL server. Env menang atas nilai yang tersimpan di settings. */
 export const APM_BASE_URL = (process.env.APM_BASE_URL ?? "").trim();
 
 /* ------------------- external loket actions ------------------- */
 
 /**
  * Base URL of the print terminal API, for example `http://localhost:8080`.
- * The BFF appends `/api/print` and `/healthz`. Empty disables printing.
+ * The BFF appends `/api/print` and `/healthz`. Env menang atas nilai yang
+ * tersimpan di settings; kosong di keduanya menonaktifkan Cetak.
  */
 export const PRINT_API_BASE_URL = (process.env.PRINT_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
 

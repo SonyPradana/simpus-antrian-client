@@ -1,7 +1,7 @@
 /**
  * Executor batch: menjalankan item antrian satu per satu (sequential).
  *
- * Kenapa sequential: Go API memakai MySQL `GET_LOCK('apm:queue:<date>')` dengan
+ * Kenapa sequential: server memakai MySQL `GET_LOCK('apm:queue:<date>')` dengan
  * timeout 5 detik (server/internal/service/service.go:245). Request paralel
  * akan saling berebut lock dan berakhir 503 QUEUE_BUSY.
  *

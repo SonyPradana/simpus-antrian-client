@@ -69,6 +69,18 @@ export interface LoketResult {
 export const api = {
   health: () => request<HealthPayload>("/api/health"),
 
+  checkServerHealth: (baseUrl: string) =>
+    request<{ ok: boolean; baseUrl: string }>("/api/server/health", {
+      method: "POST",
+      body: JSON.stringify({ baseUrl }),
+    }),
+
+  checkPrintHealth: (baseUrl: string) =>
+    request<{ ok: boolean; baseUrl: string }>("/api/print/health", {
+      method: "POST",
+      body: JSON.stringify({ baseUrl }),
+    }),
+
   listPoli: () => request<Poli[]>("/api/poli"),
 
   listDoctors: (poliId: string) =>

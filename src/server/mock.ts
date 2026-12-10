@@ -2,7 +2,7 @@
  * Implementasi `AntrianApi` dari fixture lokal (facade APM).
  *
  * TUJUAN: memungkinkan seluruh UI & alur batch dikembangkan dan diverifikasi
- * tanpa Go API hidup. Fixture ini juga memaksa bentuk data mengikuti
+ * tanpa server hidup. Fixture ini juga memaksa bentuk data mengikuti
  * `schema.ts` (semua data dibuat lewat `.parse()`), jadi tidak mungkin
  * menyimpang dari kontrak.
  *
@@ -371,7 +371,7 @@ export function createMockApi(): AntrianApi {
         throw new AntrianApiError("INVALID_INPUT", 400, "kode is required");
       }
       // A code that is not a mock queue number is treated as "not found" so the
-      // UI error path can be exercised without a Go API.
+      // UI error path can be exercised without a server.
       if (!/^[A-Z]\d{3}$/.test(body.kode.trim())) {
         throw new AntrianApiError("HADIR_NOT_FOUND", 404, "queue not found for today");
       }

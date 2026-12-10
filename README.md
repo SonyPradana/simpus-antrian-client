@@ -3,7 +3,7 @@
 [![CI](https://github.com/sonypradana/simpus-antrian-client/actions/workflows/ci.yml/badge.svg)](https://github.com/sonypradana/simpus-antrian-client/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sonypradana/simpus-antrian-client)](https://github.com/sonypradana/simpus-antrian-client/releases)
 
-Patient registration UI + BFF (backend-for-frontend) for community health-center queueing. Runs fully **without** the Go server while mock mode is active.
+Patient registration UI + BFF (backend-for-frontend) for community health-center queueing. Runs fully **without** the server while mock mode is active.
 
 > **Disclaimer.** This project is not affiliated with BPJS Kesehatan or any other institution. Do not commit real patient data. API keys and production configuration must only come from environment variables; they must never enter the repository.
 
@@ -15,7 +15,7 @@ Patient registration UI + BFF (backend-for-frontend) for community health-center
 | Node.js | only for `bunx shadcn` (optional) |
 | Windows | only for building `antrian-client.exe` |
 
-The Go server is optional — the app runs fully against mock data:
+The server is optional — the app runs fully against mock data:
 <https://github.com/SonyPradana/simpus-antrian-server>
 
 ## Running
@@ -36,7 +36,7 @@ bun run start    # http://localhost:3000
 
 Mock is **not** a runtime toggle. It is decided by the BFF environment at
 startup: `MOCK_API=1` serves fixture data, anything else (or unset) talks to
-the real Go API. The default is `0`.
+the real server. The default is `0`.
 
 | Situation | How |
 |---|---|
@@ -50,7 +50,7 @@ One `.env` file only. Variables already set in the shell win over the file, so
 The header shows a **MOCK** badge only when mock is on, so an operator can
 never mistake fixture data for real patients.
 
-To use the real Go API: copy `.env.example` to `.env`, set `APM_API_KEY` and
+To use the real server: copy `.env.example` to `.env`, set `APM_API_KEY` and
 `APM_BASE_URL`, then `bun run start`. Without a key, APM API requests are
 rejected with `APM_NOT_CONFIGURED`.
 
@@ -81,19 +81,24 @@ The queue is stored in SQLite, so refreshing the browser does not clear it.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MOCK_API` | `0` | `1` = fixture data, `0` = real Go API |
+| `MOCK_API` | `0` | `1` = fixture data, `0` = real server |
 | `PORT` | `3000` | BFF port |
 | `ANTRIAN_DB` | `./data/antrian.db` | SQLite file |
-| `APM_BASE_URL` | *(settings)* | Go API base URL; overrides Settings |
+| `APM_BASE_URL` | *(settings)* | server base URL; overrides Settings |
 | `APM_API_KEY` | *(empty)* | APM API key (required when `MOCK_API=0`) |
 | `AUTH_PASSWORD` | *(empty)* | enable login |
-| `PRINT_API_BASE_URL` | *(empty)* | simpus-antrian-touch base URL (print server); empty disables Cetak |
+| `PRINT_API_BASE_URL` | *(settings)* | simpus-antrian-touch base URL; overrides Settings; empty in both disables Cetak |
 | `PRINT_API_KEY` | *(empty)* | print server `X-API-Key` secret; BFF only |
 | `PRINT_ENABLED` | `1` | global kill switch for both loket actions; `0` disables Cetak and Hadir |
 | `PRINT_TIMEOUT_MS` | `5000` | timeout per print command |
 | `HADIR_TIMEOUT_MS` | `50000` | Hadir timeout; must exceed the server's 45s route timeout |
 
-Print posts JSON `{ kode, force, queue }` to `${PRINT_API_BASE_URL}/api/print`;
+Both base URLs can be tested from Pengaturan without saving first: the triangle
+button probes `/healthz` on the URL currently typed. `APM_API_KEY` and
+`PRINT_API_KEY` stay env-only and are never stored in SQLite or the browser.
+
+Print posts JSON `{ kode, force, queue }` to the effective print server URL +
+`/api/print` (env `PRINT_API_BASE_URL`, otherwise the value from Pengaturan);
 the print server (the kiosk, `simpus-antrian-touch`) renders the card from
 `queue`, but only the card fields are forwarded. The BFF trims the APM result
 with `buildPrintQueue` because the kiosk's Go decoder rejects unknown fields
@@ -111,7 +116,7 @@ and Hadir & Sinkronisasi are manual buttons in Step 4; `Simpan` only registers
 the patient. Batch print is opt-in per row (checkbox or Excel `Cetak` column);
 Hadir is never batched.
 
-`GET /api/health` also checks `${PRINT_API_BASE_URL}/healthz`. If the print
+`GET /api/health` also checks the effective print server URL + `/healthz`. If the print
 server is unreachable or degraded, `printBackendReady` is `false` and only the
 Cetak button is disabled. `hadirEnabled` depends on `APM_API_KEY`, not on the
 print backend. `Cetak Ulang` sends `force: true`; print server `409
@@ -119,8 +124,8 @@ ALREADY_PRINTED` responses are treated as already recorded, not as errors.
 
 The print API contract is owned by the kiosk repo
 (`simpus-antrian-touch/docs/api.md`); the client depends on that document, so
-a future print relay can replace the direct connection by changing
-`PRINT_API_BASE_URL` alone.
+a future print relay can replace the direct connection by changing the print
+server URL alone (env or Pengaturan).
 
 Details: [`.env.example`](.env.example).
 
