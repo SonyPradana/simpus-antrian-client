@@ -22,6 +22,7 @@ export interface KioskPrintQueue {
     no_rm: string;
     nama: string;
     alamat: string;
+    jenis_pasien?: string;
     desa?: string;
     tanggal_lahir?: string;
     no_bpjs?: string;
@@ -76,6 +77,7 @@ export function buildPrintQueue(queue: APMQueueResult): KioskPrintQueue {
             no_rm: queue.patient.no_rm,
             nama: queue.patient.nama,
             alamat: queue.patient.alamat,
+            jenis_pasien: queue.patient.jenis_pasien,
             desa: queue.patient.desa,
             tanggal_lahir: queue.patient.tanggal_lahir,
             no_bpjs: queue.patient.no_bpjs,

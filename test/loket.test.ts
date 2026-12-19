@@ -54,6 +54,7 @@ function fullPrintQueue(): APMQueueResult {
       nama: "SUPARMAN",
       nama_kk: "SUPARMAN KK",
       alamat: "Jl. Uji",
+      jenis_pasien: "BPJS NON PBI FASKES LUAR",
       dusun: "Dusun Uji",
       desa: "Desa Uji",
       tanggal_lahir: "1948-05-12",
@@ -65,7 +66,6 @@ function fullPrintQueue(): APMQueueResult {
       village_id: "1",
       typepatient_id: "1",
       education_id: "1",
-      jenis_pasien: "BPJS",
       is_bpjs: true,
       gakin: false,
       bayar: false,
@@ -134,6 +134,7 @@ const kioskQueue = {
     no_rm: "000123",
     nama: "SUPARMAN",
     alamat: "Jl. Uji",
+    jenis_pasien: "BPJS NON PBI FASKES LUAR",
     desa: "Desa Uji",
     tanggal_lahir: "1948-05-12",
     no_bpjs: "0002270850862",
@@ -179,6 +180,7 @@ describe("buildPrintQueue", () => {
     const queue = buildPrintQueue(fullPrintQueue());
 
     expect(JSON.parse(JSON.stringify(queue))).toEqual(kioskQueue);
+    expect(queue.patient?.jenis_pasien).toBe("BPJS NON PBI FASKES LUAR");
     expect(queue).not.toHaveProperty("needs_registration");
     expect(queue).not.toHaveProperty("petugas_id");
     expect(queue).not.toHaveProperty("poscheck_id");
