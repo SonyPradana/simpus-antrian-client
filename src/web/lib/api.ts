@@ -66,6 +66,19 @@ export interface LoketResult {
   skipped?: boolean;
 }
 
+/** Field item yang ditulis client ke BFF (create, append, dan edit). */
+export interface QueueItemInput {
+  identifierType: PatientRef["type"];
+  identifierValue: string;
+  poliId?: string;
+  doctorCode?: string;
+  poscheckId?: string;
+  lokasi?: string;
+  tenaga?: string;
+  fallback?: boolean;
+  cetak?: boolean;
+}
+
 export const api = {
   health: () => request<HealthPayload>("/api/health"),
 
@@ -106,17 +119,7 @@ export const api = {
   createJob: (input: {
     source: "input" | "excel";
     fallback: boolean;
-    items: Array<{
-      identifierType: PatientRef["type"];
-      identifierValue: string;
-      poliId?: string;
-      doctorCode?: string;
-      poscheckId?: string;
-      lokasi?: string;
-      tenaga?: string;
-      fallback?: boolean;
-      cetak?: boolean;
-    }>;
+    items: QueueItemInput[];
   }) =>
     request<JobPayload>("/api/jobs", {
       method: "POST",
@@ -125,23 +128,16 @@ export const api = {
 
   getJob: (id: string) => request<JobPayload>(`/api/jobs/${id}`),
 
-  appendItems: (
-    id: string,
-    items: Array<{
-      identifierType: PatientRef["type"];
-      identifierValue: string;
-      poliId?: string;
-      doctorCode?: string;
-      poscheckId?: string;
-      lokasi?: string;
-      tenaga?: string;
-      fallback?: boolean;
-      cetak?: boolean;
-    }>,
-  ) =>
+  appendItems: (id: string, items: QueueItemInput[]) =>
     request<QueueItem[]>(`/api/jobs/${id}/items`, {
       method: "POST",
       body: JSON.stringify({ items }),
+    }),
+
+  updateItem: (jobId: string, itemId: string, input: QueueItemInput) =>
+    request<QueueItem>(`/api/jobs/${jobId}/items/${itemId}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
     }),
 
   deleteJob: (id: string) => request<{ ok: boolean }>(`/api/jobs/${id}`, { method: "DELETE" }),

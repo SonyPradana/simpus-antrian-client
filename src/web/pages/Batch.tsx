@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -26,13 +26,18 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { partitionDuplicates } from "@/shared/dedupe";
 import { detectIdentifierType, normalizeIdentifier } from "@/shared/identifier";
+import { editActionFor } from "@/shared/queue";
 import type { Doctor, Poli, RegistrationOption } from "@/shared/schema";
 import type { IdentifierType, Job, NewItem, QueueItem, Settings } from "@/shared/types";
 import { batchHasUnsavedWork } from "@/shared/unsaved";
-import { ExcelPanel } from "@/web/components/ExcelPanel";
+import { EditQueueItemDialog } from "@/web/components/EditQueueItemDialog";
 import { QueueTable } from "@/web/components/QueueTable";
 import { api, subscribeJob } from "@/web/lib/api";
 import { IDENTIFIER_LABEL } from "@/web/lib/format";
+
+const ExcelPanel = lazy(() =>
+  import("@/web/components/ExcelPanel").then((module) => ({ default: module.ExcelPanel })),
+);
 
 const NONE = "__none__";
 
@@ -56,6 +61,8 @@ export function Batch({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => v
   const [items, setItems] = useState<QueueItem[]>([]);
   /** Job lama di SQLite; tidak dimuat otomatis supaya tabel tidak berisi data lama. */
   const [previousJob, setPreviousJob] = useState<Job | null>(null);
+  /** Baris yang sedang diedit lewat popup. */
+  const [editingItem, setEditingItem] = useState<QueueItem | null>(null);
 
   // poscheck + petugas dari server: nama lokasi tidak pernah diketik manual
   const [poscheck, setPoscheck] = useState<RegistrationOption[]>([]);
@@ -64,6 +71,8 @@ export function Batch({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => v
 
   // panel input
   const [panel, setPanel] = useState<"input" | "excel">("input");
+  /** Panel Excel di-lazy-load saat tab pertama dibuka, lalu tetap ter-mount. */
+  const [excelReady, setExcelReady] = useState(false);
   const [identifierChoice, setIdentifierChoice] = useState<IdentifierChoice>("auto");
   const [poliId, setPoliId] = useState(NONE);
   const [doctorCode, setDoctorCode] = useState(NONE);
@@ -374,6 +383,10 @@ export function Batch({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => v
     }
   };
 
+  const applyEditedItem = (updated: QueueItem) => {
+    setItems((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+  };
+
   /* ------------------------------ kontrol ------------------------------ */
 
   const running = job?.state === "running" || job?.state === "paused";
@@ -434,7 +447,14 @@ export function Batch({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => v
           (Radix mengatur `hidden` dari hasil Presence), sehingga panel Import
           Excel ikut tampil di tab Input. Dengan div + `hidden`, panel yang
           tidak aktif tetap ter-mount tapi benar-benar tersembunyi. */}
-      <Tabs value={panel} onValueChange={(value) => setPanel(value as "input" | "excel")}>
+      <Tabs
+        value={panel}
+        onValueChange={(value) => {
+          const next = value as "input" | "excel";
+          if (next === "excel") setExcelReady(true);
+          setPanel(next);
+        }}
+      >
         <TabsList>
           <TabsTrigger value="input">Input</TabsTrigger>
           <TabsTrigger value="excel">Import Excel</TabsTrigger>
@@ -618,20 +638,24 @@ export function Batch({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => v
         </Card>
       </div>
 
-      {/* Panel Excel tetap ter-mount: pindah tab tidak boleh membuang file
-          yang sudah dibaca. */}
-      <div className={panel === "excel" ? "" : "hidden"}>
-        <ExcelPanel
-          doctorsByPoli={doctorsByPoli}
-          poscheck={poscheck}
-          defaultPoscheckId={selectedPoscheck?.id ?? settings?.defaultPoscheckId ?? ""}
-          defaultTenaga={tenaga || settings?.defaultTenaga || ""}
-          fallback={fallback}
-          cetak={cetak}
-          onAdd={(newItems) => void addItems(newItems)}
-          onPendingChange={setExcelPending}
-        />
-      </div>
+      {/* Panel Excel dimuat saat tab pertama dibuka, lalu tetap ter-mount:
+          pindah tab tidak boleh membuang file yang sudah dibaca. */}
+      {excelReady ? (
+        <Suspense fallback={<p className="text-sm text-muted-foreground">Memuat panel Excel…</p>}>
+          <div className={panel === "excel" ? "" : "hidden"}>
+            <ExcelPanel
+              doctorsByPoli={doctorsByPoli}
+              poscheck={poscheck}
+              defaultPoscheckId={selectedPoscheck?.id ?? settings?.defaultPoscheckId ?? ""}
+              defaultTenaga={tenaga || settings?.defaultTenaga || ""}
+              fallback={fallback}
+              cetak={cetak}
+              onAdd={(newItems) => void addItems(newItems)}
+              onPendingChange={setExcelPending}
+            />
+          </div>
+        </Suspense>
+      ) : null}
 
       <Card>
         <CardHeader>
@@ -698,11 +722,31 @@ export function Batch({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => v
                 </Alert>
               ) : null}
 
-              <QueueTable items={items} onReorder={(ids) => void reorder(ids)} />
+              <QueueTable
+                items={items}
+                onReorder={(ids) => void reorder(ids)}
+                onEdit={setEditingItem}
+                canEdit={(item) => editActionFor(item) !== null}
+                editDisabled={running}
+              />
             </>
           )}
         </CardContent>
       </Card>
+
+      <EditQueueItemDialog
+        item={editingItem}
+        open={editingItem !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditingItem(null);
+        }}
+        poli={poli}
+        poscheck={poscheck}
+        petugas={petugas}
+        printEnabled={printEnabled}
+        items={items}
+        onSaved={applyEditedItem}
+      />
     </div>
   );
 }

@@ -295,6 +295,11 @@ export class Store {
     return rows.map(toItem);
   }
 
+  getItem(id: string): QueueItem | null {
+    const row = this.db.query<ItemRow, [string]>("SELECT * FROM job_items WHERE id = ?").get(id);
+    return row ? toItem(row) : null;
+  }
+
   updateItem(
     id: string,
     patch: Partial<
@@ -305,11 +310,14 @@ export class Store {
         | "message"
         | "errorCode"
         | "sudah_terdaftar"
+        | "patient"
         | "poliId"
         | "doctorCode"
         | "poscheckId"
         | "lokasi"
         | "tenaga"
+        | "fallback"
+        | "cetak"
         | "patientName"
       >
     >,
@@ -325,7 +333,8 @@ export class Store {
         `UPDATE job_items SET
            status = ?, queue_code = ?, message = ?, error_code = ?,
            sudah_terdaftar = ?, poli_id = ?, doctor_code = ?, poscheck_id = ?,
-           lokasi = ?, tenaga = ?, patient_name = ?
+           lokasi = ?, tenaga = ?, patient_name = ?,
+           identifier_type = ?, identifier_value = ?, fallback = ?, cetak = ?
          WHERE id = ?`,
       )
       .run(
@@ -340,6 +349,10 @@ export class Store {
         next.lokasi,
         next.tenaga,
         next.patientName,
+        next.patient.type,
+        next.patient.value,
+        next.fallback ? 1 : 0,
+        next.cetak ? 1 : 0,
         id,
       );
     return next;

@@ -47,6 +47,7 @@ import {
   PrintRequestSchema,
 } from "@/shared/schema";
 import type { Job, QueueItem } from "@/shared/types";
+import { editActionFor } from "@/shared/queue";
 
 const CACHE_TTL = {
   poli: 10 * 60_000,
@@ -218,6 +219,19 @@ const CreateJobBody = t.Object({
 
 const AppendItemsBody = t.Object({
   items: t.Array(ItemInput),
+});
+
+/** Edit satu baris: poli wajib, field lain mengikuti bentuk item baru. */
+const UpdateItemBody = t.Object({
+  identifierType: t.Union([t.Literal("nik"), t.Literal("bpjs"), t.Literal("no_rm")]),
+  identifierValue: t.String({ minLength: 1 }),
+  poliId: t.String({ minLength: 1 }),
+  doctorCode: t.Optional(t.String()),
+  poscheckId: t.Optional(t.String()),
+  lokasi: t.Optional(t.String()),
+  tenaga: t.Optional(t.String()),
+  fallback: t.Optional(t.Boolean()),
+  cetak: t.Optional(t.Boolean()),
 });
 
 const ReorderBody = t.Object({
@@ -522,6 +536,69 @@ const app = new Elysia()
     store.insertItems(items);
     return { data: store.listItems(params.id).map(toItemPayload) };
   }, { body: AppendItemsBody })
+
+  .patch("/api/jobs/:id/items/:itemId", ({ params, body, status }) => {
+    const job = store.getJob(params.id);
+    if (!job) {
+      return status(404, { error: { code: "NOT_FOUND", message: "job tidak ditemukan" } });
+    }
+    // Executor memuat daftar item sekali saat mulai; edit di tengah jalan tidak
+    // akan ikut terkirim dan bisa membuat status tidak sinkron.
+    if (running.has(params.id) || job.state === "running" || job.state === "paused") {
+      return status(409, {
+        error: { code: "JOB_RUNNING", message: "job sedang berjalan" },
+      });
+    }
+
+    const item = store.getItem(params.itemId);
+    if (!item || item.jobId !== params.id) {
+      return status(404, {
+        error: { code: "NOT_FOUND", message: "baris antrian tidak ditemukan" },
+      });
+    }
+
+    const action = editActionFor(item);
+    if (action === null) {
+      return status(409, {
+        error: {
+          code: "ITEM_NOT_EDITABLE",
+          message: "baris ini tidak bisa diedit",
+        },
+      });
+    }
+
+    // Baris gagal tanpa fallback belum menerbitkan nomor, jadi simpan edit
+    // mengembalikannya ke antrean. Form edit sendiri tidak mengirim apa pun.
+    const requeue = action === "requeue";
+    const updated = store.updateItem(item.id, {
+      patient: { type: body.identifierType, value: body.identifierValue },
+      poliId: body.poliId,
+      doctorCode: body.doctorCode ?? "",
+      poscheckId: body.poscheckId ?? "",
+      lokasi: body.lokasi ?? "",
+      tenaga: body.tenaga ?? "",
+      fallback: body.fallback ?? item.fallback,
+      cetak: body.cetak ?? item.cetak,
+      ...(requeue
+        ? {
+            status: "menunggu" as const,
+            queueCode: "",
+            message: "",
+            errorCode: "",
+            patientName: "",
+            sudah_terdaftar: false,
+          }
+        : {}),
+    });
+    if (!updated) {
+      return status(404, {
+        error: { code: "NOT_FOUND", message: "baris antrian tidak ditemukan" },
+      });
+    }
+
+    events.publish({ type: "item", jobId: params.id, item: updated });
+    return { data: toItemPayload(updated) };
+  }, { body: UpdateItemBody })
 
   .get("/api/jobs/:id", ({ params, status }) => {    const job = store.getJob(params.id);
     if (!job) {
