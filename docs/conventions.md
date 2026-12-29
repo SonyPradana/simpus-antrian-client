@@ -138,6 +138,11 @@ browser; `src/shared/hadir.ts` holds the pure Hadir result mapper.
 - Batch jobs may print per row when the row is opted in and print is
   configured. Hadir is never part of a batch. A print failure keeps the
   registration status successful and appends a note to `message`.
+- Batch rows can be edited from the table before `Kirim`. A failed row whose
+  per-row fallback is off is requeued to `menunggu` on save because no number
+  was issued; failed rows with fallback on, running rows, and successful rows
+  are not editable. The edit dialog only updates the local item and never calls
+  the queue API itself — the operator still sends with `Kirim`.
 
 ### Environment
 

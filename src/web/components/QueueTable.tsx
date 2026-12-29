@@ -16,7 +16,8 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { GripVertical } from "lucide-react";
+import { GripVertical, Pencil } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -32,9 +33,22 @@ import { IDENTIFIER_LABEL } from "@/web/lib/format";
 interface QueueTableProps {
   items: QueueItem[];
   onReorder: (ids: string[]) => void;
+  onEdit?: (item: QueueItem) => void;
+  /** Status baris mengizinkan edit; tombol tetap tampil saat job sibuk. */
+  canEdit?: (item: QueueItem) => boolean;
+  /** Job sedang berjalan/paused: tombol edit dinonaktifkan. */
+  editDisabled?: boolean;
 }
 
-function SortableRow({ item, index }: { item: QueueItem; index: number }) {
+interface SortableRowProps {
+  item: QueueItem;
+  index: number;
+  onEdit?: (item: QueueItem) => void;
+  canEdit?: (item: QueueItem) => boolean;
+  editDisabled: boolean;
+}
+
+function SortableRow({ item, index, onEdit, canEdit, editDisabled }: SortableRowProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id,
   });
@@ -80,11 +94,34 @@ function SortableRow({ item, index }: { item: QueueItem; index: number }) {
       <TableCell className="max-w-64 text-xs text-muted-foreground">
         {item.message || item.errorCode || "-"}
       </TableCell>
+      <TableCell className="w-12 text-right">
+        {onEdit && canEdit?.(item) ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => onEdit(item)}
+            disabled={editDisabled}
+            title={editDisabled ? "Tidak bisa edit saat pengiriman berjalan" : "Edit data"}
+            aria-label={`Edit data baris ${index + 1}`}
+          >
+            <Pencil className="size-4" />
+          </Button>
+        ) : (
+          <span className="text-xs text-muted-foreground">-</span>
+        )}
+      </TableCell>
     </TableRow>
   );
 }
 
-export function QueueTable({ items, onReorder }: QueueTableProps) {
+export function QueueTable({
+  items,
+  onReorder,
+  onEdit,
+  canEdit,
+  editDisabled = false,
+}: QueueTableProps) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -124,11 +161,19 @@ export function QueueTable({ items, onReorder }: QueueTableProps) {
               <TableHead>Status</TableHead>
               <TableHead>No. Antrian</TableHead>
               <TableHead>Pesan</TableHead>
+              <TableHead className="w-12 text-right">Aksi</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {items.map((item, index) => (
-              <SortableRow key={item.id} item={item} index={index} />
+              <SortableRow
+                key={item.id}
+                item={item}
+                index={index}
+                onEdit={onEdit}
+                canEdit={canEdit}
+                editDisabled={editDisabled}
+              />
             ))}
           </TableBody>
         </Table>
