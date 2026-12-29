@@ -8,6 +8,7 @@ import {
   JobEvents,
 } from "@/server/batch";
 import { Store } from "@/server/db";
+import { PatientLog } from "@/server/patientLog";
 import { type APMQueueBody, type APMQueueResult, APMQueueResultSchema } from "@/shared/schema";
 import type { QueueItem } from "@/shared/types";
 
@@ -347,6 +348,132 @@ describe("BatchExecutor", () => {
     expect(item?.status).toBe("sukses");
     expect(item?.queueCode).toBe("A002");
     expect(item?.message).toBe("Perintah cetak gagal dikirim");
+  });
+
+  test("records successful rows in the patient log with belum status when print is off", async () => {
+    const store = newStore();
+    const job = store.createJob("job-log-off", "input", false);
+    makeItem(store, job.id, 0, { cetak: false });
+    const log = new PatientLog();
+
+    const executor = new BatchExecutor(store, fakeApi(), new JobEvents(), {
+      ...options,
+      log,
+    });
+    await executor.run(job.id, new JobControl());
+
+    const entries = log.list().entries;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      source: "batch",
+      queueCode: "A002",
+      patientName: "Siti Aminah",
+      printStatus: "belum",
+    });
+    expect(log.getForReprint(entries[0]?.id ?? "")).not.toBeNull();
+  });
+
+  test("marks the log entry terkirim when an opted-in print succeeds", async () => {
+    const store = newStore();
+    const job = store.createJob("job-log-sent", "input", false);
+    makeItem(store, job.id, 0, { cetak: true });
+    const log = new PatientLog();
+
+    const executor = new BatchExecutor(store, fakeApi(), new JobEvents(), {
+      ...options,
+      log,
+      print: async () => ({ ok: true }),
+    });
+    await executor.run(job.id, new JobControl());
+
+    const [entry] = log.list().entries;
+    expect(entry?.printStatus).toBe("terkirim");
+    expect(entry?.printError).toBe("");
+    expect(entry?.lastPrintAt).toBeNumber();
+    expect(entry?.reprintCount).toBe(0);
+  });
+
+  test("keeps the log entry for reprint when batch print fails", async () => {
+    const store = newStore();
+    const job = store.createJob("job-log-fail", "input", false);
+    makeItem(store, job.id, 0, { cetak: true });
+    const log = new PatientLog();
+
+    const executor = new BatchExecutor(store, fakeApi(), new JobEvents(), {
+      ...options,
+      log,
+      print: async () => {
+        throw new Error("printer offline");
+      },
+    });
+    await executor.run(job.id, new JobControl());
+
+    const [item] = store.listItems(job.id);
+    expect(item?.status).toBe("sukses");
+    const [entry] = log.list().entries;
+    expect(entry).toMatchObject({
+      queueCode: "A002",
+      printStatus: "gagal",
+      printError: "printer offline",
+      lastPrintAt: null,
+    });
+    expect(log.getForReprint(entry?.id ?? "")?.queue.antrian.kode).toBe("A002");
+  });
+
+  test("marks the log entry terlewat when batch print is skipped", async () => {
+    const store = newStore();
+    const job = store.createJob("job-log-skip", "input", false);
+    makeItem(store, job.id, 0, { cetak: true });
+    const log = new PatientLog();
+
+    const executor = new BatchExecutor(store, fakeApi(), new JobEvents(), {
+      ...options,
+      log,
+      print: async () => ({ ok: true, skipped: true }),
+    });
+    await executor.run(job.id, new JobControl());
+
+    expect(log.list().entries[0]?.printStatus).toBe("terlewat");
+  });
+
+  test("logs fallback and already-registered rows, but not failed rows", async () => {
+    const store = newStore();
+    const job = store.createJob("job-log-mixed", "input", false);
+    makeItem(store, job.id, 0, {
+      patient: { type: "nik", value: "fallback" },
+      fallback: true,
+    });
+    makeItem(store, job.id, 1, { patient: { type: "nik", value: "already" } });
+    makeItem(store, job.id, 2, { patient: { type: "nik", value: "fail" } });
+    const log = new PatientLog();
+
+    const api = fakeApi((body) => {
+      if (body.mode === "registration" && body.nik === "fallback") {
+        throw new AntrianApiError("PATIENT_NOT_FOUND", 404, "pasien tidak ditemukan");
+      }
+      if (body.mode === "registration" && body.nik === "already") {
+        throw new AntrianApiError("ALREADY_REGISTERED", 409, "sudah terdaftar", result("G017"));
+      }
+      if (body.mode === "registration" && body.nik === "fail") {
+        throw new AntrianApiError("QUOTA_EXCEEDED", 422, "kapasitas habis");
+      }
+    });
+    const executor = new BatchExecutor(store, api, new JobEvents(), { ...options, log });
+    await executor.run(job.id, new JobControl());
+
+    const entries = log.list().entries;
+    expect(entries.map((entry) => entry.queueCode)).toEqual(["G017", "A001"]);
+    expect(entries[0]).toMatchObject({
+      source: "batch",
+      sudahTerdaftar: true,
+      mode: "registration",
+    });
+    expect(entries[1]).toMatchObject({
+      source: "batch",
+      sudahTerdaftar: false,
+      mode: "blank",
+      patientName: "",
+    });
   });
 });
 

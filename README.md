@@ -74,8 +74,10 @@ Mock-mode simulation (identifier must be digits):
 - **Batch input** — paste many identities (one per line), pick doctor/poli, reorder with drag, then send/pause/stop.
 - **Batch Excel** — drop `.xlsx`, columns are auto-detected (NIK > BPJS > No. RM), mapping can be fixed manually.
 - **Duplicates rejected** — the same identity + poli + doctor combination is never sent twice.
+- **Log pasien hari ini** — daftar pasien yang berhasil terdaftar lewat aplikasi ini (Manual & Batch), dengan pencarian/filter, tombol **Hadir** untuk pasien yang kehadirannya belum pernah dikirim, dan tombol **Cetak Ulang** untuk kartu yang belum tercetak, terlewat, atau gagal. Log ini **hanya disimpan di memori BFF** (bukan SQLite/browser), berisi data cetak yang sudah dipangkas ke field kiosk plus `visit_id`, dan otomatis hilang saat aplikasi di-restart atau berganti hari. Cetak ulang dan Hadir hanya mengirim id log; data pasien diambil server dari memori. Setelah Hadir terkirim, tombolnya nonaktif ("Sudah Hadir") supaya tidak diklik dua kali; peringatan sinkronisasi PCare yang boleh diulang tetap bisa dikirim ulang.
 
-The queue is stored in SQLite, so refreshing the browser does not clear it.
+The queue is stored in SQLite, so refreshing the browser does not clear it. The
+today patient log is intentionally memory-only and is lost on restart.
 
 ## Environment
 
@@ -111,16 +113,19 @@ only calls `POST /api/hadir`; the server resolves all PCare data from its own
 database, so no patient or provider fields are sent. HTTP 200 means the local
 attendance was written (or already existed) — a PCare failure (`failed`,
 `unknown`, `skipped`) is shown as a warning with a retry option, never as a
-failed Hadir request. Mock mode always disables both actions. Both Cetak Antrian
-and Hadir & Sinkronisasi are manual buttons in Step 4; `Simpan` only registers
-the patient. Batch print is opt-in per row (checkbox or Excel `Cetak` column);
-Hadir is never batched.
+failed Hadir request. Mock mode always disables both actions. Cetak Antrian and
+Hadir & Sinkronisasi are manual buttons in Step 4; the Log page can also send
+Hadir once for patients whose attendance was never submitted (Manual skipped
+it, or the row came from Batch); `Simpan` only registers the patient. Batch
+print is opt-in per row (checkbox or Excel `Cetak` column); Hadir is never
+batched automatically.
 
 `GET /api/health` also checks the effective print server URL + `/healthz`. If the print
 server is unreachable or degraded, `printBackendReady` is `false` and only the
-Cetak button is disabled. `hadirEnabled` depends on `APM_API_KEY`, not on the
-print backend. `Cetak Ulang` sends `force: true`; print server `409
-ALREADY_PRINTED` responses are treated as already recorded, not as errors.
+Cetak button is disabled. `hadirEnabled` needs a real (non-mock) run, `PRINT_ENABLED=1`,
+and `APM_API_KEY`; it does not depend on the print backend. `Cetak Ulang` sends
+`force: true`; print server `409 ALREADY_PRINTED` responses are treated as already
+recorded, not as errors.
 
 The print API contract is owned by the kiosk repo
 (`simpus-antrian-touch/docs/api.md`); the client depends on that document, so

@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { describeHadirResult } from "@/shared/hadir";
+import { describeHadirResult, hadirErrorText } from "@/shared/hadir";
 import { detectIdentifierType, normalizeIdentifier } from "@/shared/identifier";
 import { actionForLookup, identifierKey, lookupReasonLabel } from "@/shared/mode";
 import type {
@@ -40,23 +40,8 @@ type IdentifierChoice = IdentifierType | "auto";
 type PrintStatus = "tidak" | "terkirim" | "gagal_kirim" | "terlewat";
 type HadirStatus = "tidak" | "terkirim" | "warning" | "gagal_kirim";
 
-/** Indonesian messages for the Hadir error codes returned by the BFF. */
-const HADIR_ERROR_MESSAGE: Record<string, string> = {
-  HADIR_BUSY: "Kehadiran sedang diproses. Coba lagi.",
-  HADIR_NOT_FOUND: "Antrian tidak ditemukan untuk hari ini.",
-  VISIT_NOT_FOUND: "Kunjungan pasien tidak ditemukan. Muat ulang data antrian.",
-  APM_NOT_CONFIGURED: "APM_API_KEY belum diset di BFF.",
-  DB_UNAVAILABLE: "Database server sedang bermasalah. Coba lagi.",
-  HADIR_TIMEOUT:
-    "Permintaan kehadiran melebihi batas waktu. Cek status kehadiran sebelum mengulang.",
-  UNAUTHORIZED: "API key APM ditolak.",
-  INVALID_INPUT: "Kode antrian tidak valid.",
-};
-
 function hadirErrorMessage(error: unknown): string {
-  if (error instanceof ClientError) {
-    return HADIR_ERROR_MESSAGE[error.code] ?? error.message;
-  }
+  if (error instanceof ClientError) return hadirErrorText(error.code, error.message);
   if (error instanceof Error) return error.message;
   return "Gagal mengirim perintah kehadiran";
 }

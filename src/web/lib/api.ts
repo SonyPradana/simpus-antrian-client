@@ -10,6 +10,8 @@ import type {
   DoctorList,
   HadirRequest,
   HadirResult,
+  PatientLogEntry,
+  PatientLogList,
   PatientRef,
   Poli,
 } from "@/shared/schema";
@@ -175,6 +177,20 @@ export const api = {
     request<HadirResult>("/api/hadir", {
       method: "POST",
       body: JSON.stringify(input),
+    }),
+
+  // Log pasien hari ini ada di memori BFF. Reprint hanya mengirim id; data
+  // cetak diambil server dari log, bukan dari browser.
+  patientLog: () => request<PatientLogList>("/api/log"),
+
+  reprintPatientLog: (id: string) =>
+    request<PatientLogEntry>(`/api/log/${encodeURIComponent(id)}/reprint`, {
+      method: "POST",
+    }),
+
+  hadirPatientLog: (id: string) =>
+    request<PatientLogEntry>(`/api/log/${encodeURIComponent(id)}/hadir`, {
+      method: "POST",
     }),
 };
 

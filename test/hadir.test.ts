@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { AntrianApiError, createAntrianApi } from "@/server/antrian";
 import { createMockApi } from "@/server/mock";
-import { describeHadirResult } from "@/shared/hadir";
+import {
+  describeHadirResult,
+  hadirLogFailure,
+  hadirLogOutcome,
+  isPatientLogHadirLocked,
+} from "@/shared/hadir";
 import { type HadirPCareStatus, type HadirResult, HadirResultSchema } from "@/shared/schema";
 
 interface Call {
@@ -199,6 +204,58 @@ describe("describeHadirResult", () => {
       hadirResult({ pcare: { status: "failed", attempts: 1, message: "PCare timeout" } }),
     );
     expect(view.message).toContain("PCare timeout");
+  });
+});
+
+describe("hadirLogOutcome", () => {
+  test("success maps to a final terkirim state", () => {
+    expect(hadirLogOutcome(hadirResult())).toMatchObject({
+      status: "terkirim",
+      canRetry: false,
+    });
+  });
+
+  test("duplicate stays a peringatan but is final", () => {
+    const outcome = hadirLogOutcome(
+      hadirResult({ pcare: { status: "duplicate", attempts: 1, message: "sudah terdaftar" } }),
+    );
+    expect(outcome.status).toBe("peringatan");
+    expect(outcome.canRetry).toBe(false);
+    expect(outcome.message).toContain("sudah terdaftar");
+  });
+
+  test("PCare sync failures are retryable peringatan, not gagal", () => {
+    for (const pcare of ["failed", "unknown", "skipped"] as const) {
+      const outcome = hadirLogOutcome(
+        hadirResult({ pcare: { status: pcare, attempts: 1, message: "PCare timeout" } }),
+      );
+      expect(outcome.status).toBe("peringatan");
+      expect(outcome.canRetry).toBe(true);
+    }
+  });
+
+  test("a synced result with audit warnings is a final peringatan", () => {
+    const outcome = hadirLogOutcome(
+      hadirResult({ pcare: { status: "synced", attempts: 1 }, warnings: ["log write failed"] }),
+    );
+    expect(outcome.status).toBe("peringatan");
+    expect(outcome.canRetry).toBe(false);
+  });
+
+  test("a failed request maps to a retryable gagal state", () => {
+    expect(hadirLogFailure("HADIR_TIMEOUT")).toEqual({
+      status: "gagal",
+      message: "HADIR_TIMEOUT",
+      canRetry: true,
+    });
+  });
+
+  test("locks final states but keeps retryable warnings open", () => {
+    expect(isPatientLogHadirLocked({ hadirStatus: "belum", hadirCanRetry: false })).toBe(false);
+    expect(isPatientLogHadirLocked({ hadirStatus: "terkirim", hadirCanRetry: false })).toBe(true);
+    expect(isPatientLogHadirLocked({ hadirStatus: "peringatan", hadirCanRetry: false })).toBe(true);
+    expect(isPatientLogHadirLocked({ hadirStatus: "peringatan", hadirCanRetry: true })).toBe(false);
+    expect(isPatientLogHadirLocked({ hadirStatus: "gagal", hadirCanRetry: true })).toBe(false);
   });
 });
 

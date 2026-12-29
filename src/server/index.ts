@@ -41,6 +41,8 @@ import {
   type LoketApi,
 } from "./loket";
 import { createMockApi } from "./mock";
+import { PatientLog } from "./patientLog";
+import { hadirLogFailure, hadirLogOutcome, isPatientLogHadirLocked } from "@/shared/hadir";
 import {
   APMQueueBodySchema,
   HadirRequestSchema,
@@ -58,6 +60,12 @@ const CACHE_TTL = {
 const store = new Store(DB_PATH);
 const events = new JobEvents();
 const sessions: SessionStore = createSessionStore(store);
+/** Log pasien hari ini sengaja hanya di memori: hilang saat restart / ganti hari. */
+const patientLog = new PatientLog();
+/** Cegah dua permintaan cetak ulang untuk entri log yang sama berjalan bersamaan. */
+const reprintingLogIds = new Set<string>();
+/** Cegah Hadir ganda untuk entri log yang sama selama request masih berjalan. */
+const hadirLogIds = new Set<string>();
 
 /* ----------------------- external loket actions ----------------------- */
 
@@ -337,6 +345,9 @@ const app = new Elysia()
     }
     try {
       const result = await getApi().apmQueue(parsed.data);
+      // Simpan sebelum operator sempat menekan Cetak: kalau cetak gagal atau
+      // terlewat, data tetap ada di log untuk dicetak ulang.
+      patientLog.record({ source: "manual", queue: result });
       return { data: result };
     } catch (error) {
       return status(errorStatus(error), { error: errorPayload(error) });
@@ -353,9 +364,19 @@ const app = new Elysia()
       });
     }
     try {
-      return { data: await getLoketApi().print(parsed.data) };
+      const result = await getLoketApi().print(parsed.data);
+      if (result.skipped) {
+        patientLog.markLatestByCode(parsed.data.kode, "terlewat");
+      } else if (result.ok) {
+        patientLog.markLatestByCode(parsed.data.kode, "terkirim");
+      } else {
+        patientLog.markLatestByCode(parsed.data.kode, "gagal", "Gagal mengirim perintah cetak");
+      }
+      return { data: result };
     } catch (error) {
       const failure = loketError(error);
+      // Cetak manual yang gagal tetap tercatat sebagai gagal kirim, bukan hilang.
+      patientLog.markLatestByCode(parsed.data.kode, "gagal", failure.message);
       return status(failure.status, {
         error: { code: failure.code, message: failure.message },
       });
@@ -430,9 +451,16 @@ const app = new Elysia()
       });
     }
     try {
-      return { data: await getApi().apmHadir(parsed.data) };
+      const result = await getApi().apmHadir(parsed.data);
+      // Hadir manual dari Step 4 juga memperbarui log, jadi tombol di halaman
+      // Log tidak menawarkan aksi yang sudah diklik.
+      patientLog.markLatestHadirByCode(parsed.data.kode, hadirLogOutcome(result));
+      return { data: result };
     } catch (error) {
-      return status(errorStatus(error), { error: errorPayload(error) });
+      const payload = errorPayload(error);
+      // Kehadiran yang gagal dikirim tetap terlihat di log supaya bisa diulang.
+      patientLog.markLatestHadirByCode(parsed.data.kode, hadirLogFailure(payload.message));
+      return status(errorStatus(error), { error: payload });
     }
   })
 
@@ -452,6 +480,122 @@ const app = new Elysia()
       return { data: result };
     } catch (error) {
       return status(errorStatus(error), { error: errorPayload(error) });
+    }
+  })
+
+  /* --------------------- log pasien hari ini (memori) ------------------ */
+
+  .get("/api/log", ({ set }) => {
+    set.headers["Cache-Control"] = "no-store";
+    return { data: patientLog.list() };
+  })
+
+  .post("/api/log/:id/reprint", async ({ params, status }) => {
+    if (!printConfigured()) {
+      return status(503, {
+        error: { code: "PRINT_NOT_CONFIGURED", message: "Percetakan belum dikonfigurasi" },
+      });
+    }
+
+    // Browser hanya mengirim id. Data pasien untuk dicetak selalu diambil dari
+    // log di memori server, bukan dari body request yang bisa dimanipulasi.
+    const entry = patientLog.getForReprint(params.id);
+    if (!entry) {
+      return status(404, {
+        error: {
+          code: "LOG_NOT_FOUND",
+          message: "Log pasien tidak ditemukan atau sudah berganti hari",
+        },
+      });
+    }
+    if (reprintingLogIds.has(entry.id)) {
+      return status(409, {
+        error: { code: "REPRINT_IN_PROGRESS", message: "Cetak ulang sedang diproses" },
+      });
+    }
+
+    reprintingLogIds.add(entry.id);
+    try {
+      const result = await getLoketApi().printStored({
+        kode: entry.queue.antrian.kode,
+        force: true,
+        queue: entry.queue,
+      });
+      const outcome = result.skipped ? "terlewat" : result.ok ? "terkirim" : "gagal";
+      const updated = patientLog.markPrint(
+        entry.id,
+        outcome,
+        outcome === "gagal" ? "Gagal mengirim perintah cetak ulang" : "",
+        { reprint: true },
+      );
+      if (!updated) {
+        return status(404, {
+          error: { code: "LOG_NOT_FOUND", message: "Log pasien sudah berganti hari" },
+        });
+      }
+      return { data: updated };
+    } catch (error) {
+      const failure = loketError(error);
+      patientLog.markPrint(entry.id, "gagal", failure.message);
+      return status(failure.status, {
+        error: { code: failure.code, message: failure.message },
+      });
+    } finally {
+      reprintingLogIds.delete(entry.id);
+    }
+  })
+
+  .post("/api/log/:id/hadir", async ({ params, status }) => {
+    if (!hadirEnabled) {
+      return status(503, {
+        error: { code: "HADIR_DISABLED", message: "aksi hadir dinonaktifkan" },
+      });
+    }
+
+    // Sama seperti cetak ulang: browser hanya mengirim id, kode dan visit_id
+    // diambil dari log di memori server.
+    const entry = patientLog.getForHadir(params.id);
+    if (!entry) {
+      return status(404, {
+        error: {
+          code: "LOG_NOT_FOUND",
+          message: "Log pasien tidak ditemukan atau sudah berganti hari",
+        },
+      });
+    }
+    if (isPatientLogHadirLocked(entry)) {
+      return status(409, {
+        error: {
+          code: "HADIR_ALREADY_SENT",
+          message: "Kehadiran sudah dikirim. Jangan klik ulang.",
+        },
+      });
+    }
+    if (hadirLogIds.has(entry.id)) {
+      return status(409, {
+        error: { code: "HADIR_IN_PROGRESS", message: "Kehadiran sedang diproses" },
+      });
+    }
+
+    hadirLogIds.add(entry.id);
+    try {
+      const result = await getApi().apmHadir({
+        kode: entry.kode,
+        ...(entry.visitId === null ? {} : { visit_id: entry.visitId }),
+      });
+      const updated = patientLog.markHadir(entry.id, hadirLogOutcome(result));
+      if (!updated) {
+        return status(404, {
+          error: { code: "LOG_NOT_FOUND", message: "Log pasien sudah berganti hari" },
+        });
+      }
+      return { data: updated };
+    } catch (error) {
+      const payload = errorPayload(error);
+      patientLog.markHadir(entry.id, hadirLogFailure(payload.message));
+      return status(errorStatus(error), { error: payload });
+    } finally {
+      hadirLogIds.delete(entry.id);
     }
   })
 
@@ -639,6 +783,7 @@ const app = new Elysia()
       pcare: true,
       // Hadir is never batched; print is opt-in per row.
       print: printConfigured() ? (input) => getLoketApi().print(input) : undefined,
+      log: patientLog,
     });
 
     const promise = executor.run(params.id, control).finally(() => {

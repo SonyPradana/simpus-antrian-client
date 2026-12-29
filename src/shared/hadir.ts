@@ -6,12 +6,30 @@
  * `pcare.status`, never from the HTTP status (a PCare failure is still a
  * successful Hadir request because the local attendance was saved).
  */
-import type { HadirResult } from "@/shared/schema";
+import type { HadirResult, PatientLogEntry, PatientLogHadirStatus } from "@/shared/schema";
 
 export interface HadirView {
   level: "success" | "warning";
   message: string;
   canRetry: boolean;
+}
+
+/** Indonesian messages for the Hadir error codes returned by the BFF. */
+export const HADIR_ERROR_MESSAGE: Record<string, string> = {
+  HADIR_BUSY: "Kehadiran sedang diproses. Coba lagi.",
+  HADIR_NOT_FOUND: "Antrian tidak ditemukan untuk hari ini.",
+  VISIT_NOT_FOUND: "Kunjungan pasien tidak ditemukan. Muat ulang data antrian.",
+  APM_NOT_CONFIGURED: "APM_API_KEY belum diset di BFF.",
+  DB_UNAVAILABLE: "Database server sedang bermasalah. Coba lagi.",
+  HADIR_TIMEOUT:
+    "Permintaan kehadiran melebihi batas waktu. Cek status kehadiran sebelum mengulang.",
+  UNAUTHORIZED: "API key APM ditolak.",
+  INVALID_INPUT: "Kode antrian tidak valid.",
+};
+
+/** Maps a Hadir error code to the Indonesian UI copy, keeping unknown codes. */
+export function hadirErrorText(code: string, fallback: string): string {
+  return HADIR_ERROR_MESSAGE[code] ?? fallback;
 }
 
 const PCARE_WARNING: Record<
@@ -87,4 +105,42 @@ export function describeHadirResult(result: HadirResult): HadirView {
       };
     }
   }
+}
+
+/** Outcome written to the patient log; `belum` is never an outcome. */
+export interface PatientLogHadirOutcome {
+  status: Exclude<PatientLogHadirStatus, "belum">;
+  message: string;
+  canRetry: boolean;
+}
+
+/**
+ * Maps a resolved Hadir response to the log. A successful local write with a
+ * PCare problem is a retryable `peringatan`, not a failure: the operator may
+ * click again to repair the sync. `duplicate` / PCare already registered is a
+ * final warning, because retrying cannot change the answer.
+ */
+export function hadirLogOutcome(result: HadirResult): PatientLogHadirOutcome {
+  const view = describeHadirResult(result);
+  if (view.level === "success") {
+    return { status: "terkirim", message: view.message, canRetry: false };
+  }
+  return { status: "peringatan", message: view.message, canRetry: view.canRetry };
+}
+
+/** Outcome when the Hadir request itself failed (local attendance not saved). */
+export function hadirLogFailure(message: string): PatientLogHadirOutcome {
+  return { status: "gagal", message, canRetry: true };
+}
+
+/**
+ * Final hadir states must not be clicked again. `peringatan` with retry allowed
+ * (PCare sync failed) stays open so the operator can repair it.
+ */
+export function isPatientLogHadirLocked(
+  entry: Pick<PatientLogEntry, "hadirStatus" | "hadirCanRetry">,
+): boolean {
+  return (
+    entry.hadirStatus === "terkirim" || (entry.hadirStatus === "peringatan" && !entry.hadirCanRetry)
+  );
 }

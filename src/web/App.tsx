@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,21 +13,27 @@ import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SettingsDialog } from "@/web/components/SettingsDialog";
 import { ThemeToggle } from "@/web/components/ThemeToggle";
-import { Batch } from "@/web/pages/Batch";
-import { Manual } from "@/web/pages/Manual";
 import { api } from "@/web/lib/api";
 
-type Mode = "manual" | "batch";
+const Manual = lazy(() =>
+  import("@/web/pages/Manual").then((module) => ({ default: module.Manual })),
+);
+const Batch = lazy(() => import("@/web/pages/Batch").then((module) => ({ default: module.Batch })));
+const Log = lazy(() => import("@/web/pages/Log").then((module) => ({ default: module.Log })));
 
-const HASH: Record<Mode, string> = { manual: "#/manual", batch: "#/batch" };
-const MODE_LABEL: Record<Mode, string> = { manual: "Manual", batch: "Batch" };
+type Mode = "manual" | "batch" | "log";
+
+const HASH: Record<Mode, string> = { manual: "#/manual", batch: "#/batch", log: "#/log" };
+const MODE_LABEL: Record<Mode, string> = { manual: "Manual", batch: "Batch", log: "Log" };
 
 function modeFromHash(): Mode {
-  return window.location.hash === HASH.batch ? "batch" : "manual";
+  if (window.location.hash === HASH.batch) return "batch";
+  if (window.location.hash === HASH.log) return "log";
+  return "manual";
 }
 
 /**
- * Rail: switch mode Manual / Batch.
+ * Rail: switch mode Manual / Batch / Log.
  * State disimpan di `location.hash` supaya mode bertahan saat refresh
  * (tanpa router library).
  *
@@ -44,7 +50,7 @@ export function App() {
   // Status "masih ada isian" hanya dipakai untuk memutuskan, bukan dirender,
   // jadi cukup ref. Dibaca juga dari listener hashchange yang dipasang sekali.
   const modeRef = useRef(mode);
-  const dirtyRef = useRef<Record<Mode, boolean>>({ manual: false, batch: false });
+  const dirtyRef = useRef<Record<Mode, boolean>>({ manual: false, batch: false, log: false });
 
   const applyMode = useCallback((next: Mode) => {
     const current = modeRef.current;
@@ -122,12 +128,15 @@ export function App() {
             onValueChange={(value) => requestMode(value as Mode)}
             className="order-3 w-full sm:order-none sm:w-auto"
           >
-            <TabsList className="grid w-full grid-cols-2 sm:flex">
+            <TabsList className="grid w-full grid-cols-3 sm:flex">
               <TabsTrigger value="manual" className="w-full">
                 Manual
               </TabsTrigger>
               <TabsTrigger value="batch" className="w-full">
                 Batch
+              </TabsTrigger>
+              <TabsTrigger value="log" className="w-full">
+                Log
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -149,11 +158,15 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6">
-        {mode === "manual" ? (
-          <Manual onDirtyChange={setManualDirty} />
-        ) : (
-          <Batch onDirtyChange={setBatchDirty} />
-        )}
+        <Suspense fallback={<p className="text-sm text-muted-foreground">Memuat…</p>}>
+          {mode === "manual" ? (
+            <Manual onDirtyChange={setManualDirty} />
+          ) : mode === "batch" ? (
+            <Batch onDirtyChange={setBatchDirty} />
+          ) : (
+            <Log />
+          )}
+        </Suspense>
       </main>
 
       <Dialog
