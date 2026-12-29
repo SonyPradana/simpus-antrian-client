@@ -174,14 +174,6 @@ export function SettingsDialog() {
                   <code>PRINT_API_BASE_URL</code> diisi di env, nilai env yang dipakai.
                 </p>
               </div>
-              <p className="text-xs text-muted-foreground">
-                API key APM dan print (<code>APM_API_KEY</code>, <code>PRINT_API_KEY</code>) dibaca
-                dari env BFF. Key tidak disimpan di browser maupun SQLite.
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Mode mock dikonfigurasi lewat environment BFF (<code>MOCK_API=1</code>), bukan dari
-                browser.
-              </p>
             </section>
 
             <Separator />
