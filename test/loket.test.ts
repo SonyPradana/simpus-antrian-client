@@ -368,12 +368,70 @@ describe("createLoketApi.print", () => {
   });
 });
 
+describe("createLoketApi.printStored", () => {
+  test("forwards a stored trimmed queue as-is with force true", async () => {
+    const { calls, fetchImpl } = fakeFetch(() => new Response(JSON.stringify({ rows_terubah: 1 })));
+    const api = createLoketApi(config, fetchImpl);
+    const queue = buildPrintQueue(fullPrintQueue());
+
+    await api.printStored({ kode: "A001", force: true, queue });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe(`${config.printBaseUrl}/api/print`);
+    expect(getHeader(calls[0], "X-API-Key")).toBe("test-token");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+      kode: "A001",
+      force: true,
+      queue: kioskQueue,
+    });
+  });
+
+  test("classifies duplicate guards and terminal errors the same way as print", async () => {
+    const duplicate = fakeFetch(
+      () =>
+        new Response(JSON.stringify({ error: { code: "ALREADY_PRINTED", message: "already" } }), {
+          status: 409,
+        }),
+    );
+    const queue = buildPrintQueue(fullPrintQueue());
+    await expect(
+      createLoketApi(config, duplicate.fetchImpl).printStored({
+        kode: "A001",
+        force: true,
+        queue,
+      }),
+    ).resolves.toEqual({ ok: true });
+
+    const unauthorized = fakeFetch(
+      () =>
+        new Response(JSON.stringify({ error: { code: "UNAUTHORIZED", message: "bad key" } }), {
+          status: 401,
+        }),
+    );
+    await expectLoketError(
+      createLoketApi(config, unauthorized.fetchImpl).printStored({
+        kode: "A001",
+        force: true,
+        queue,
+      }),
+      "UNAUTHORIZED",
+    );
+  });
+});
+
 describe("createDisabledLoketApi", () => {
-  test("skips print without calling fetch", async () => {
+  test("skips print and printStored without calling fetch", async () => {
     const api = createDisabledLoketApi();
     await expect(api.print({ kode: "B001", poli: "" })).resolves.toEqual({
       ok: true,
       skipped: true,
     });
+    await expect(
+      api.printStored({
+        kode: "B001",
+        force: true,
+        queue: buildPrintQueue(fullPrintQueue()),
+      }),
+    ).resolves.toEqual({ ok: true, skipped: true });
   });
 });

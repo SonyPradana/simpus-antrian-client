@@ -21,10 +21,10 @@ Contribution guide and code map for this repo.
 ```
 src/
   server/      BFF: db, antrian (HTTP client), loket (external actions), mock,
-               batch, auth, index (route)
+               batch, patientLog (in-memory today log), auth, index (route)
   shared/      shared by server + web + tests; includes loket.ts (pure rules)
   web/         React
-    pages/     Manual, Batch
+    pages/     Manual, Batch, Log
     components/ app components (not shadcn)
     lib/       api client, format
   components/ui/  shadcn — do NOT edit manually
@@ -105,9 +105,11 @@ browser; `src/shared/hadir.ts` holds the pure Hadir result mapper.
   codes); top-level unknown fields are stripped by zod, and `buildPrintQueue`
   keeps the queue within the kiosk's strict decoder. Unknown codes fall back to
   a generic message.
-- Both print and Hadir are manual only, from the Step 4 buttons. `Simpan`
-  (`POST /api/queue`) never triggers either action. Neither action claims that
-  paper was printed or that BPJS was updated.
+- Both print and Hadir are operator actions, never automatic: print starts from
+  the Manual Step 4 / Log buttons and per-row Batch opt-in; Hadir starts from
+  Manual Step 4 or the Log page. `Simpan` (`POST /api/queue`) never triggers
+  either action. Neither action claims that paper was printed or that BPJS was
+  updated.
 - Hadir goes through the BFF to the Go APM facade:
   `POST {APM_BASE_URL}/api/v1/apm/hadir` with `{"kode":"A001","visit_id":123}`
   and `x-api-key`. `visit_id` is optional; when supplied the server returns
@@ -128,6 +130,8 @@ browser; `src/shared/hadir.ts` holds the pure Hadir result mapper.
   may click again. `HADIR_TIMEOUT_MS` (default `50000`) must exceed the
   server's 45s route timeout so the server can return its own error first.
   `AbortSignal.timeout` becomes `AntrianApiError("HADIR_TIMEOUT", 504)`.
+  `POST /api/hadir` also updates the latest log entry with the same queue code,
+  so a Hadir click from Manual Step 4 is reflected on the Log page.
 - `GET /api/health` checks the effective print server URL + `/healthz`. When the print
   server is unavailable, `printBackendReady` is `false` and only Cetak is
   disabled. `hadirEnabled` depends on `APM_API_KEY` (`PRINT_ENABLED &&
@@ -138,6 +142,42 @@ browser; `src/shared/hadir.ts` holds the pure Hadir result mapper.
 - Batch jobs may print per row when the row is opted in and print is
   configured. Hadir is never part of a batch. A print failure keeps the
   registration status successful and appends a note to `message`.
+
+### Log pasien hari ini
+
+`src/server/patientLog.ts` stores today's successful registrations **in BFF
+process memory only** — never SQLite, files, `localStorage`, or `sessionStorage`.
+The log is cleared on restart, on local calendar-day change (not UTC midnight),
+and is capped at 2,000 entries so memory cannot grow without bound.
+
+- Recorded: every successful registration from Manual (`POST /api/queue`) and
+  Batch (`BatchExecutor`, including `ALREADY_REGISTERED` and blank fallback),
+  before the print action runs. Failed registrations are not logged.
+- Stored: only `buildPrintQueue(queue)` (`KioskPrintQueue`) plus summary
+  metadata. `GET /api/log` returns summaries only (no NIK/BPJS/address or raw
+  queue payload); the full print payload stays on the server.
+- `POST /api/log/:id/reprint` takes only the log id. The BFF loads the stored
+  queue and calls the kiosk with `force: true` via `LoketApi.printStored`; the
+  browser never supplies queue data for a reprint. Duplicate concurrent reprints
+  of the same entry return `409 REPRINT_IN_PROGRESS`.
+- Print states are `belum | terkirim | gagal | terlewat`. Manual `/api/print`
+  updates the latest entry with the same queue code; batch printing updates the
+  entry by id. `terkirim` means the print command was accepted (same HTTP 200
+  caveat as above), not proof that paper came out. A successful log reprint
+  increments `reprintCount`.
+- Hadir states are `belum | terkirim | peringatan | gagal`, with
+  `hadirCanRetry` reserved for `peringatan` from a PCare sync failure.
+  `terkirim` and non-retryable `peringatan` are final: the Log button is
+  disabled and the reprint route returns `409 HADIR_ALREADY_SENT` if a stale
+  browser tries again. `gagal` and retryable `peringatan` may be retried.
+  `visit_id` is stored in memory for Hadir and is never sent to the browser.
+- `POST /api/log/:id/hadir` takes only the log id; the BFF loads the stored
+  `kode` + `visit_id` and calls the APM facade. It returns the updated summary,
+  or `409 HADIR_IN_PROGRESS` while the same entry is already being sent.
+- All log routes sit behind the same auth middleware as the rest of the BFF.
+  When print is not configured, reprint returns `503 PRINT_NOT_CONFIGURED`;
+  when Hadir is disabled, `503 HADIR_DISABLED`. The Log page disables the
+  affected buttons and shows one alert listing the reasons.
 
 ### Environment
 
@@ -222,6 +262,8 @@ Follow the pattern in `src/server/index.ts`:
 | `503 APM_NOT_CONFIGURED` | `APM_API_KEY` not set in BFF, or `MOCK_API=0` without key. |
 | `503 HADIR_DISABLED` | `PRINT_ENABLED=0`, `MOCK_API=1`, or `APM_API_KEY` empty; Hadir needs the APM key. |
 | `503 HADIR_BUSY` after retries | Another Hadir request holds the per-code lock; wait and click again. |
+| `409 HADIR_ALREADY_SENT` from `/api/log/:id/hadir` | That log entry is already final; the Log page normally disables the button. Refresh the log. |
+| `409 HADIR_IN_PROGRESS` from `/api/log/:id/hadir` | The same log entry is still being sent; wait for the first request to finish. |
 | `504 HADIR_TIMEOUT` | The Go call exceeded `HADIR_TIMEOUT_MS`. Check attendance before retrying; do not raise the timeout above the server's route limit. |
 | All APM requests rejected 401 | `x-api-key` header wrong/empty; key must not go in settings/browser. |
 | `SQLITE_CANTOPEN` when running exe | `data/` folder missing. Since v0.1.0 `Store` creates it automatically. |

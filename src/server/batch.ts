@@ -16,6 +16,7 @@ import type { JobEvent, QueueItem } from "@/shared/types";
 import { AntrianApiError, type AntrianApi } from "./antrian";
 import type { Store } from "./db";
 import type { LoketApi } from "./loket";
+import type { PatientLog } from "./patientLog";
 
 /* ------------------------------- events ------------------------------- */
 
@@ -97,6 +98,8 @@ export interface ExecutorOptions {
   pcare: boolean;
   /** Optional per-row printing. Hadir is never part of a batch job. */
   print?: LoketApi["print"];
+  /** Log pasien in-memory; hanya hasil registrasi sukses yang dicatat. */
+  log?: Pick<PatientLog, "record" | "markPrint">;
 }
 
 /**
@@ -164,16 +167,29 @@ export class BatchExecutor {
     this.events.publish({ type: "item", jobId, item });
   }
 
+  /** Catat pasien yang berhasil terdaftar ke log in-memory (kalau ada). */
+  private recordLog(result: APMQueueResult, sudahTerdaftar?: boolean): string | null {
+    return (
+      this.options.log?.record({
+        source: "batch",
+        queue: result,
+        ...(sudahTerdaftar === undefined ? {} : { sudahTerdaftar }),
+      }) ?? null
+    );
+  }
+
   /**
    * Print side effect: only when the operator opted in for this row and the
    * global flag is enabled. A print failure never downgrades a successful
    * registration. The full queue result is forwarded so the print server can
-   * render the patient card without a database of its own.
+   * render the patient card without a database of its own. The log entry is
+   * created before printing so a failed/missed print can still be reprinted.
    */
   private async withPrintMessage(
     item: QueueItem,
     result: APMQueueResult | null,
     baseMessage: string,
+    logId: string | null,
   ): Promise<string> {
     const kode = result?.antrian.kode ?? "";
     if (!this.options.print || !item.cetak || kode === "") return baseMessage;
@@ -184,9 +200,24 @@ export class BatchExecutor {
         poli: result?.poli.nama ?? "",
         ...(result ? { queue: result } : {}),
       });
-      if (printResult.skipped) return baseMessage;
+      if (printResult.skipped) {
+        if (logId) this.options.log?.markPrint(logId, "terlewat");
+        return baseMessage;
+      }
+      if (!printResult.ok) {
+        if (logId) this.options.log?.markPrint(logId, "gagal", "Gagal mengirim perintah cetak");
+        return append("Perintah cetak gagal dikirim");
+      }
+      if (logId) this.options.log?.markPrint(logId, "terkirim");
       return append("Perintah cetak terkirim");
-    } catch {
+    } catch (error) {
+      if (logId) {
+        this.options.log?.markPrint(
+          logId,
+          "gagal",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
       return append("Perintah cetak gagal dikirim");
     }
   }
@@ -201,7 +232,8 @@ export class BatchExecutor {
 
     try {
       const result = await this.api.apmQueue(buildRegistrationBody(item, this.options.pcare));
-      const message = await this.withPrintMessage(item, result, "");
+      const logId = this.recordLog(result);
+      const message = await this.withPrintMessage(item, result, "", logId);
       const done = this.store.updateItem(item.id, {
         status: "sukses",
         queueCode: result.antrian.kode,
@@ -231,10 +263,12 @@ export class BatchExecutor {
         // yang sama dengan response sukses.
         const parsed = APMQueueResultSchema.safeParse(error.data);
         const existing = parsed.success ? parsed.data : null;
+        const logId = existing ? this.recordLog(existing, true) : null;
         const message = await this.withPrintMessage(
           item,
           existing,
           "pasien sudah terdaftar hari ini",
+          logId,
         );
         const done = this.store.updateItem(item.id, {
           status: "sukses",
@@ -252,10 +286,12 @@ export class BatchExecutor {
       if (error.code === "PATIENT_NOT_FOUND" && item.fallback) {
         try {
           const result = await this.api.apmQueue(buildBlankBody(item));
+          const logId = this.recordLog(result);
           const message = await this.withPrintMessage(
             item,
             result,
             "pasien tidak ditemukan -issued sebagai pasien baru",
+            logId,
           );
           const done = this.store.updateItem(item.id, {
             status: "sukses",

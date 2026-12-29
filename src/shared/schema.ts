@@ -258,6 +258,58 @@ export const HadirResultSchema = z.object({
 });
 export type HadirResult = z.infer<typeof HadirResultSchema>;
 
+/* ------------------------------------------------------------------ *
+ * Log pasien hari ini - in-memory BFF, hilang saat restart / ganti hari
+ * ------------------------------------------------------------------ */
+
+export const PatientLogSourceSchema = z.enum(["manual", "batch"]);
+export type PatientLogSource = z.infer<typeof PatientLogSourceSchema>;
+
+export const PatientLogPrintStatusSchema = z.enum(["belum", "terkirim", "gagal", "terlewat"]);
+export type PatientLogPrintStatus = z.infer<typeof PatientLogPrintStatusSchema>;
+
+/**
+ * Status kehadiran dari Log. `peringatan` berarti kehadiran lokal sudah
+ * tersimpan tetapi PCare perlu perhatian; `hadirCanRetry` membedakan
+ * peringatan yang boleh diulang (sinkronisasi gagal) dari yang final
+ * (pasien sudah terdaftar di PCare).
+ */
+export const PatientLogHadirStatusSchema = z.enum(["belum", "terkirim", "peringatan", "gagal"]);
+export type PatientLogHadirStatus = z.infer<typeof PatientLogHadirStatusSchema>;
+
+/**
+ * Ringkasan log yang dikirim ke browser. Data cetak lengkap (identitas,
+ * alamat, BPJS, dll.) tetap disimpan di memori BFF dan tidak ikut di response.
+ */
+export const PatientLogEntrySchema = z.object({
+  id: z.string(),
+  createdAt: z.number(),
+  source: PatientLogSourceSchema,
+  mode: APMQueueModeSchema,
+  patientName: z.string(),
+  noRm: z.string(),
+  queueCode: z.string(),
+  poli: z.string(),
+  doctor: z.string(),
+  lokasi: z.string(),
+  sudahTerdaftar: z.boolean(),
+  printStatus: PatientLogPrintStatusSchema,
+  printError: z.string(),
+  lastPrintAt: z.number().nullable(),
+  reprintCount: z.number().int().min(0),
+  hadirStatus: PatientLogHadirStatusSchema,
+  hadirMessage: z.string(),
+  hadirCanRetry: z.boolean(),
+  lastHadirAt: z.number().nullable(),
+});
+export type PatientLogEntry = z.infer<typeof PatientLogEntrySchema>;
+
+export const PatientLogListSchema = z.object({
+  date: z.string(),
+  entries: z.array(PatientLogEntrySchema),
+});
+export type PatientLogList = z.infer<typeof PatientLogListSchema>;
+
 export const ApiErrorSchema = z.object({
   error: z.object({
     code: z.string(),
