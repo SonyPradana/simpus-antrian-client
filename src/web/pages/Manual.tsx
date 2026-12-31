@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { describeHadirResult, hadirErrorText } from "@/shared/hadir";
 import { detectIdentifierType, normalizeIdentifier } from "@/shared/identifier";
 import { actionForLookup, identifierKey, lookupReasonLabel } from "@/shared/mode";
+import { resolveRegistrationDefaults } from "@/shared/registrationPreference";
 import type {
   APMLookupResult,
   APMQueueBody,
@@ -31,6 +32,10 @@ import type { IdentifierType } from "@/shared/types";
 import { manualHasUnsavedWork } from "@/shared/unsaved";
 import { api, ClientError, type HealthPayload } from "@/web/lib/api";
 import { IDENTIFIER_LABEL } from "@/web/lib/format";
+import {
+  readRegistrationPreference,
+  rememberRegistrationPreference,
+} from "@/web/lib/registrationPreference";
 
 const NONE = "__none__";
 
@@ -102,6 +107,7 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
   const [petugas, setPetugas] = useState<Array<{ id: string; nama: string }>>([]);
   const [poscheck, setPoscheck] = useState<RegistrationOption[]>([]);
   const [looking, setLooking] = useState(false);
+  const lookupInFlight = useRef(false);
   const [lookupError, setLookupError] = useState<ClientError | null>(null);
   const [patient, setPatient] = useState<APMLookupResult | null>(null);
 
@@ -167,6 +173,7 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
   useEffect(() => {
     // Petugas + poscheck selalu dari server: nama lokasi tidak pernah
     // diketik manual di client, supaya tidak melenceng dari tabel `poschecks`.
+    // Pilihan terakhir operator disimpan di browser dan dipakai bersama Batch.
     void (async () => {
       try {
         const [options, current] = await Promise.all([
@@ -175,13 +182,13 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
         ]);
         setPetugas(options.petugas);
         setPoscheck(options.poscheck);
-        setTenaga(current?.defaultTenaga || options.terpilih.petugas_id);
-        const preferred =
-          current?.defaultPoscheckId &&
-          options.poscheck.some((p) => p.id === current.defaultPoscheckId)
-            ? current.defaultPoscheckId
-            : options.terpilih.poscheck_id || options.poscheck[0]?.id || NONE;
-        setLokasiId(preferred);
+        const defaults = resolveRegistrationDefaults(
+          options,
+          current,
+          readRegistrationPreference(),
+        );
+        setTenaga(defaults.tenaga);
+        setLokasiId(defaults.poscheckId || NONE);
       } catch {
         setPetugas([]);
         setPoscheck([]);
@@ -203,6 +210,16 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
     () => poscheck.find((item) => item.id === lokasiId),
     [poscheck, lokasiId],
   );
+
+  const selectLokasi = (value: string) => {
+    setLokasiId(value);
+    if (value !== NONE) rememberRegistrationPreference("poscheckId", value);
+  };
+
+  const selectTenaga = (value: string) => {
+    setTenaga(value);
+    rememberRegistrationPreference("tenaga", value);
+  };
 
   // Isian dianggap berjalan kalau operator sudah mengetik identitas atau
   // sudah masuk step 2/3. Step 4 (nomor terbit) bukan isian yang bisa hilang.
@@ -306,6 +323,7 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
   };
 
   const search = async () => {
+    if (lookupInFlight.current) return;
     // Validasi bentuk dulu: lebih baik ditolak di sini daripada server
     // mengembalikan "pasien tidak ditemukan" untuk nomor yang rusak.
     const normalized = normalizeIdentifier(identifierType, identifierValue);
@@ -314,6 +332,7 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
       return;
     }
 
+    lookupInFlight.current = true;
     setLooking(true);
     setLookupError(null);
     setPatient(null);
@@ -330,8 +349,16 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
       if (error instanceof ClientError) setLookupError(error);
       else toast.error(error instanceof Error ? error.message : "Pencarian gagal");
     } finally {
+      lookupInFlight.current = false;
       setLooking(false);
     }
+  };
+
+  const handleIdentifierKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    if (blankQueue || looking || lookupInFlight.current || identifierValue.trim() === "") return;
+    void search();
   };
 
   const runPrint = async (queue: APMQueueResult, force = false) => {
@@ -550,8 +577,10 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
                     id="identifier"
                     value={identifierValue}
                     onChange={(event) => setIdentifierValue(event.target.value)}
+                    onKeyDown={handleIdentifierKeyDown}
                     placeholder="Masukkan nomor"
                     autoComplete="off"
+                    enterKeyHint="search"
                   />
                   {identifierChoice === "auto" ? (
                     <p className="text-xs text-muted-foreground">
@@ -567,7 +596,7 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="lokasi">Lokasi pemeriksaan</Label>
-                <Select value={lokasiId} onValueChange={setLokasiId}>
+                <Select value={lokasiId} onValueChange={selectLokasi}>
                   <SelectTrigger id="lokasi" className="w-full">
                     <SelectValue placeholder="Pilih lokasi" />
                   </SelectTrigger>
@@ -591,7 +620,7 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
                   Tenaga / petugas
                   {!fallback ? <span className="text-destructive"> *</span> : null}
                 </Label>
-                <Select value={tenaga} onValueChange={setTenaga}>
+                <Select value={tenaga} onValueChange={selectTenaga}>
                   <SelectTrigger id="tenaga" className="w-full">
                     <SelectValue placeholder="Pilih petugas" />
                   </SelectTrigger>
