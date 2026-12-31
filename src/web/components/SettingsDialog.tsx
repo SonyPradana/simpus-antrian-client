@@ -203,11 +203,6 @@ export function SettingsDialog() {
 
             <section className="space-y-3">
               <h3 className="text-sm font-semibold">Default pendaftaran</h3>
-              <p className="text-xs text-muted-foreground">
-                Pilihan terakhir di halaman Manual/Batch disimpan di browser maksimal 6 jam dan
-                didahulukan. Isian di sini adalah override manual; bila dikosongkan, dipakai default
-                server. Daftar lokasi dan petugas tetap dibaca dari server.
-              </p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="defaultPoscheckId">Lokasi default</Label>
