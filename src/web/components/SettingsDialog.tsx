@@ -134,9 +134,7 @@ export function SettingsDialog() {
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Pengaturan</DialogTitle>
-          <DialogDescription>
-            Koneksi API dan override default pendaftaran. Disimpan di SQLite lokal.
-          </DialogDescription>
+          <DialogDescription>Pengaturan koneksi server dan default pendaftaran.</DialogDescription>
         </DialogHeader>
 
         {settings ? (
@@ -166,8 +164,8 @@ export function SettingsDialog() {
                   </Button>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Klik segitiga untuk cek <code>/healthz</code> di server; key APM tidak ikut diuji.
-                  Kalau <code>APM_BASE_URL</code> diisi di env, nilai env yang dipakai.
+                  Tes koneksi memeriksa <code>/healthz</code> tanpa menguji API key. Jika{" "}
+                  <code>APM_BASE_URL</code> diisi lewat environment, nilai itu yang dipakai.
                 </p>
               </div>
               <div className="space-y-1.5">
@@ -193,8 +191,8 @@ export function SettingsDialog() {
                   </Button>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Klik segitiga untuk cek <code>/healthz</code>. Kalau{" "}
-                  <code>PRINT_API_BASE_URL</code> diisi di env, nilai env yang dipakai.
+                  Tes koneksi memeriksa <code>/healthz</code>. Jika <code>PRINT_API_BASE_URL</code>{" "}
+                  diisi lewat environment, nilai itu yang dipakai.
                 </p>
               </div>
             </section>
