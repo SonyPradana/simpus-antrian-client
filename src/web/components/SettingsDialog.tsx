@@ -1,5 +1,5 @@
 import { Loader2, Play, Settings2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,33 +21,40 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import type { RegistrationOption } from "@/shared/schema";
+import type { APMOptionSelection, RegistrationOption } from "@/shared/schema";
 import type { Settings } from "@/shared/types";
 import { api } from "@/web/lib/api";
+import { forgetRegistrationPreference } from "@/web/lib/registrationPreference";
+
+const SERVER_DEFAULT = "__server__";
 
 export function SettingsDialog() {
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [petugas, setPetugas] = useState<RegistrationOption[]>([]);
   const [poscheck, setPoscheck] = useState<RegistrationOption[]>([]);
+  const [serverDefault, setServerDefault] = useState<APMOptionSelection | null>(null);
+  const persistedDefaults = useRef<{ poscheckId: string; tenaga: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState<"server" | "print" | null>(null);
 
   const load = useCallback(async () => {
     const current = await api.getSettings();
     setSettings(current);
+    persistedDefaults.current = {
+      poscheckId: current.defaultPoscheckId,
+      tenaga: current.defaultTenaga,
+    };
     try {
       const options = await api.options();
       setPetugas(options.petugas);
       setPoscheck(options.poscheck);
-      // Default mengikuti pilihan server selama user belum menyimpan sendiri.
-      setSettings({
-        ...current,
-        defaultPoscheckId: current.defaultPoscheckId || options.terpilih.poscheck_id,
-        defaultTenaga: current.defaultTenaga || options.terpilih.petugas_id,
-      });
+      setServerDefault(options.terpilih);
     } catch {
       // options gagal (mis. server belum hidup) - settings tetap bisa disimpan
+      setPetugas([]);
+      setPoscheck([]);
+      setServerDefault(null);
     }
   }, []);
 
@@ -63,6 +70,13 @@ export function SettingsDialog() {
     setBusy(true);
     try {
       await api.saveSettings(settings);
+      const persisted = persistedDefaults.current;
+      if (persisted && settings.defaultPoscheckId !== persisted.poscheckId) {
+        forgetRegistrationPreference("poscheckId");
+      }
+      if (persisted && settings.defaultTenaga !== persisted.tenaga) {
+        forgetRegistrationPreference("tenaga");
+      }
       toast.success("Pengaturan disimpan");
       setOpen(false);
     } catch (error) {
@@ -100,6 +114,15 @@ export function SettingsDialog() {
     }
   };
 
+  const serverPoscheckName = serverDefault?.poscheck_id
+    ? (poscheck.find((item) => item.id === serverDefault.poscheck_id)?.nama ??
+      serverDefault.poscheck_id)
+    : "";
+  const serverTenagaName = serverDefault?.petugas_id
+    ? (petugas.find((item) => item.id === serverDefault.petugas_id)?.nama ??
+      serverDefault.petugas_id)
+    : "";
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -112,7 +135,7 @@ export function SettingsDialog() {
         <DialogHeader>
           <DialogTitle>Pengaturan</DialogTitle>
           <DialogDescription>
-            Koneksi API dan nilai default pendaftaran. Disimpan di SQLite lokal.
+            Koneksi API dan override default pendaftaran. Disimpan di SQLite lokal.
           </DialogDescription>
         </DialogHeader>
 
@@ -181,57 +204,87 @@ export function SettingsDialog() {
             <section className="space-y-3">
               <h3 className="text-sm font-semibold">Default pendaftaran</h3>
               <p className="text-xs text-muted-foreground">
-                Daftar lokasi dan petugas dibaca langsung dari server. Client hanya mengirim{" "}
-                <code>poscheck_id</code>; nama lokasi diambil server dari tabel{" "}
-                <code>poschecks</code>.
+                Pilihan terakhir di halaman Manual/Batch disimpan di browser dan didahulukan. Isian
+                di sini adalah override manual; bila dikosongkan, dipakai default server. Daftar
+                lokasi dan petugas tetap dibaca dari server.
               </p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="defaultPoscheckId">Lokasi default</Label>
                   <Select
-                    value={settings.defaultPoscheckId}
-                    onValueChange={(value) => patch({ defaultPoscheckId: value })}
+                    value={settings.defaultPoscheckId || SERVER_DEFAULT}
+                    onValueChange={(value) =>
+                      patch({ defaultPoscheckId: value === SERVER_DEFAULT ? "" : value })
+                    }
                   >
                     <SelectTrigger id="defaultPoscheckId" className="w-full">
-                      <SelectValue placeholder="Pilih lokasi" />
+                      <SelectValue placeholder="Ikuti default server" />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value={SERVER_DEFAULT}>Ikuti default server</SelectItem>
                       {poscheck.map((item) => (
                         <SelectItem key={item.id} value={item.id}>
                           {item.nama}
                         </SelectItem>
                       ))}
+                      {settings.defaultPoscheckId !== "" &&
+                      !poscheck.some((item) => item.id === settings.defaultPoscheckId) ? (
+                        <SelectItem value={settings.defaultPoscheckId}>
+                          {settings.defaultPoscheckId}
+                        </SelectItem>
+                      ) : null}
                     </SelectContent>
                   </Select>
                   {poscheck.length === 0 ? (
                     <p className="text-xs text-muted-foreground">
                       Daftar lokasi belum termuat dari server.
                     </p>
-                  ) : null}
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      {serverDefault?.poscheck_id
+                        ? `Default server: ${serverPoscheckName}.`
+                        : "Belum ada default lokasi dari server."}
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
                   <Label htmlFor="defaultTenaga">Petugas default</Label>
                   <Select
-                    value={settings.defaultTenaga}
-                    onValueChange={(value) => patch({ defaultTenaga: value })}
+                    value={settings.defaultTenaga || SERVER_DEFAULT}
+                    onValueChange={(value) =>
+                      patch({ defaultTenaga: value === SERVER_DEFAULT ? "" : value })
+                    }
                   >
                     <SelectTrigger id="defaultTenaga" className="w-full">
-                      <SelectValue placeholder="Pilih petugas" />
+                      <SelectValue placeholder="Ikuti default server" />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value={SERVER_DEFAULT}>Ikuti default server</SelectItem>
                       {petugas.map((item) => (
                         <SelectItem key={item.id} value={item.id}>
                           {item.nama}
                         </SelectItem>
                       ))}
+                      {settings.defaultTenaga !== "" &&
+                      !petugas.some((item) => item.id === settings.defaultTenaga) ? (
+                        <SelectItem value={settings.defaultTenaga}>
+                          {settings.defaultTenaga}
+                        </SelectItem>
+                      ) : null}
                     </SelectContent>
                   </Select>
                   {petugas.length === 0 ? (
                     <p className="text-xs text-muted-foreground">
                       Daftar petugas belum termuat dari server.
                     </p>
-                  ) : null}
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      {serverDefault?.petugas_id
+                        ? `Default server: ${serverTenagaName}.`
+                        : "Belum ada default petugas dari server."}
+                    </p>
+                  )}
                 </div>
               </div>
             </section>

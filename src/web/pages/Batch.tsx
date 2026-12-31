@@ -27,6 +27,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { partitionDuplicates } from "@/shared/dedupe";
 import { detectIdentifierType, normalizeIdentifier } from "@/shared/identifier";
 import { editActionFor } from "@/shared/queue";
+import { resolveRegistrationDefaults } from "@/shared/registrationPreference";
 import type { Doctor, Poli, RegistrationOption } from "@/shared/schema";
 import type { IdentifierType, Job, NewItem, QueueItem, Settings } from "@/shared/types";
 import { batchHasUnsavedWork } from "@/shared/unsaved";
@@ -34,6 +35,10 @@ import { EditQueueItemDialog } from "@/web/components/EditQueueItemDialog";
 import { QueueTable } from "@/web/components/QueueTable";
 import { api, subscribeJob } from "@/web/lib/api";
 import { IDENTIFIER_LABEL } from "@/web/lib/format";
+import {
+  readRegistrationPreference,
+  rememberRegistrationPreference,
+} from "@/web/lib/registrationPreference";
 
 const ExcelPanel = lazy(() =>
   import("@/web/components/ExcelPanel").then((module) => ({ default: module.ExcelPanel })),
@@ -64,7 +69,8 @@ export function Batch({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => v
   /** Baris yang sedang diedit lewat popup. */
   const [editingItem, setEditingItem] = useState<QueueItem | null>(null);
 
-  // poscheck + petugas dari server: nama lokasi tidak pernah diketik manual
+  // Daftar poscheck + petugas dari server. Pilihan terakhir operator disimpan
+  // di browser dan dipakai bersama Manual; nama lokasi tetap tidak diketik manual.
   const [poscheck, setPoscheck] = useState<RegistrationOption[]>([]);
   const [petugas, setPetugas] = useState<RegistrationOption[]>([]);
   const [optionsLoading, setOptionsLoading] = useState(true);
@@ -116,8 +122,8 @@ export function Batch({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => v
   /* ----------------------------- bootstrap ----------------------------- */
 
   useEffect(() => {
-    // Pengaturan + poscheck + petugas selalu dari server. Nama lokasi tidak
-    // pernah disimpan di client supaya tidak melenceng dari tabel `poschecks`.
+    // Urutan nilai awal: pilihan terakhir di browser -> override Pengaturan
+    // -> default server. Daftar & nama opsi tetap selalu berasal dari server.
     void (async () => {
       try {
         const [current, options, health] = await Promise.all([
@@ -128,14 +134,14 @@ export function Batch({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => v
         setSettings(current);
         setPoscheck(options.poscheck);
         setPetugas(options.petugas);
-        setTenaga(current.defaultTenaga || options.terpilih.petugas_id);
+        const defaults = resolveRegistrationDefaults(
+          options,
+          current,
+          readRegistrationPreference(),
+        );
+        setTenaga(defaults.tenaga);
+        setPoscheckId(defaults.poscheckId || NONE);
         setPrintEnabled(health?.printEnabled ?? false);
-        const preferred =
-          current.defaultPoscheckId &&
-          options.poscheck.some((item) => item.id === current.defaultPoscheckId)
-            ? current.defaultPoscheckId
-            : options.terpilih.poscheck_id || options.poscheck[0]?.id || NONE;
-        setPoscheckId(preferred);
       } catch {
         // biarkan default
       } finally {
@@ -227,6 +233,16 @@ export function Batch({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => v
     () => poscheck.find((item) => item.id === poscheckId),
     [poscheck, poscheckId],
   );
+
+  const selectPoscheck = (value: string) => {
+    setPoscheckId(value);
+    if (value !== NONE) rememberRegistrationPreference("poscheckId", value);
+  };
+
+  const selectTenaga = (value: string) => {
+    setTenaga(value);
+    rememberRegistrationPreference("tenaga", value);
+  };
 
   // Baris yang sudah masuk tabel aman (tersimpan di SQLite), jadi yang
   // dianggap belum selesai hanya isian yang belum ditekan "Tambah".
@@ -529,7 +545,7 @@ export function Batch({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => v
                 <>
                   <div className="space-y-1.5">
                     <Label htmlFor="batchLokasi">Lokasi pemeriksaan</Label>
-                    <Select value={poscheckId} onValueChange={setPoscheckId}>
+                    <Select value={poscheckId} onValueChange={selectPoscheck}>
                       <SelectTrigger id="batchLokasi" className="w-full">
                         <SelectValue placeholder="Pilih lokasi" />
                       </SelectTrigger>
@@ -545,7 +561,7 @@ export function Batch({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => v
 
                   <div className="space-y-1.5">
                     <Label htmlFor="batchPetugas">Petugas</Label>
-                    <Select value={tenaga} onValueChange={setTenaga}>
+                    <Select value={tenaga} onValueChange={selectTenaga}>
                       <SelectTrigger id="batchPetugas" className="w-full">
                         <SelectValue placeholder="Pilih petugas" />
                       </SelectTrigger>

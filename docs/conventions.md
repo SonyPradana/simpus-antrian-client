@@ -80,6 +80,21 @@ APM rules that apply (server contract §2.9):
   guess.
 - Lookup uses `pcare=false`; registration uses `pcare=true`.
 
+### Preferensi lokasi & petugas
+
+- Manual and Batch share the last operator choices in browser
+  `localStorage` under `antrian-registration-preference`, stored as optional
+  `poscheckId` / `tenaga` fields (IDs only, never patient data).
+- Initial values are resolved per field: valid local choice -> valid override
+  saved in Pengaturan -> server `options.terpilih` -> first poscheck option
+  (petugas stays empty). Stale IDs that no longer exist in the server lists are
+  ignored.
+- Selecting one dropdown only remembers that field. Saving a changed override
+  in Pengaturan (or returning it to "Ikuti default server") clears the
+  remembered local choice for that field so the new default takes effect.
+- Pengaturan never persists the server default as an override on its own; the
+  server default is shown as information and remains the fallback.
+
 ### External loket actions
 
 `LoketApi` (`src/server/loket.ts`) is print-only and talks to the kiosk from the
