@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   parseRegistrationPreference,
   REGISTRATION_PREFERENCE_KEY,
+  REGISTRATION_PREFERENCE_TTL_MS,
   resolveRegistrationDefaults,
 } from "@/shared/registrationPreference";
 import type { APMOptions, RegistrationOption } from "@/shared/schema";
@@ -12,6 +13,9 @@ import {
   readRegistrationPreference,
   rememberRegistrationPreference,
 } from "@/web/lib/registrationPreference";
+
+const HOUR = 60 * 60 * 1000;
+const NOW = 1_700_000_000_000;
 
 function option(id: string, nama: string): RegistrationOption {
   return { id, nama };
@@ -57,18 +61,41 @@ class MemoryStorage implements PreferenceStorage {
 }
 
 describe("parseRegistrationPreference", () => {
-  test("mengambil id yang valid dan mengabaikan field lain", () => {
-    expect(
-      parseRegistrationPreference(JSON.stringify({ poscheckId: " 06 ", tenaga: 44, extra: true })),
-    ).toEqual({ poscheckId: "06" });
+  test("mengambil entri valid dan mengabaikan field lain", () => {
+    const raw = JSON.stringify({
+      poscheckId: { id: " 06 ", savedAt: NOW },
+      tenaga: { id: "45", savedAt: NOW - 1000 },
+      extra: true,
+    });
+
+    expect(parseRegistrationPreference(raw)).toEqual({
+      poscheckId: { id: "06", savedAt: NOW },
+      tenaga: { id: "45", savedAt: NOW - 1000 },
+    });
   });
 
-  test("data rusak atau bentuk salah dianggap kosong", () => {
+  test("bentuk lama tanpa savedAt, data rusak, dan nilai salah diabaikan", () => {
     expect(parseRegistrationPreference(null)).toEqual({});
     expect(parseRegistrationPreference("{rusak")).toEqual({});
     expect(parseRegistrationPreference("[]")).toEqual({});
+    expect(parseRegistrationPreference(JSON.stringify({ poscheckId: "06", tenaga: "44" }))).toEqual(
+      {},
+    );
     expect(
-      parseRegistrationPreference(JSON.stringify({ poscheckId: "   ", tenaga: null })),
+      parseRegistrationPreference(
+        JSON.stringify({
+          poscheckId: { id: "06", savedAt: "baru" },
+          tenaga: { id: "45", savedAt: NOW },
+        }),
+      ),
+    ).toEqual({ tenaga: { id: "45", savedAt: NOW } });
+    expect(
+      parseRegistrationPreference(
+        JSON.stringify({
+          poscheckId: { id: "   ", savedAt: NOW },
+          tenaga: { id: "45", savedAt: -1 },
+        }),
+      ),
     ).toEqual({});
   });
 });
@@ -123,36 +150,102 @@ describe("resolveRegistrationDefaults", () => {
 });
 
 describe("penyimpanan preferensi browser", () => {
-  test("mengingat satu field tanpa menimpa field lainnya", () => {
+  test("mengingat satu field tanpa menimpa field atau timestamp lainnya", () => {
     const storage = new MemoryStorage();
 
-    rememberRegistrationPreference("poscheckId", "07", storage);
-    rememberRegistrationPreference("tenaga", "45", storage);
-    rememberRegistrationPreference("poscheckId", "06", storage);
+    rememberRegistrationPreference("poscheckId", "07", storage, NOW);
+    rememberRegistrationPreference("tenaga", "45", storage, NOW + 1000);
+    rememberRegistrationPreference("poscheckId", "06", storage, NOW + 2000);
 
-    expect(readRegistrationPreference(storage)).toEqual({ poscheckId: "06", tenaga: "45" });
+    expect(readRegistrationPreference(storage, NOW + 2000)).toEqual({
+      poscheckId: "06",
+      tenaga: "45",
+    });
+    expect(JSON.parse(storage.data.get(REGISTRATION_PREFERENCE_KEY) ?? "{}")).toEqual({
+      poscheckId: { id: "06", savedAt: NOW + 2000 },
+      tenaga: { id: "45", savedAt: NOW + 1000 },
+    });
   });
 
-  test("melupakan satu field dan menghapus key saat keduanya kosong", () => {
+  test("kedaluwarsa 6 jam sejak dipilih, dihitung per field", () => {
     const storage = new MemoryStorage();
-    rememberRegistrationPreference("poscheckId", "07", storage);
-    rememberRegistrationPreference("tenaga", "45", storage);
+    rememberRegistrationPreference("poscheckId", "07", storage, NOW);
+    rememberRegistrationPreference("tenaga", "45", storage, NOW + HOUR);
 
-    forgetRegistrationPreference("poscheckId", storage);
-    expect(readRegistrationPreference(storage)).toEqual({ tenaga: "45" });
-    expect(storage.data.has(REGISTRATION_PREFERENCE_KEY)).toBe(true);
+    expect(readRegistrationPreference(storage, NOW + REGISTRATION_PREFERENCE_TTL_MS - 1)).toEqual({
+      poscheckId: "07",
+      tenaga: "45",
+    });
 
-    forgetRegistrationPreference("tenaga", storage);
-    expect(readRegistrationPreference(storage)).toEqual({});
+    // Tepat 6 jam: lokasi kedaluwarsa, petugas masih berlaku.
+    expect(readRegistrationPreference(storage, NOW + REGISTRATION_PREFERENCE_TTL_MS)).toEqual({
+      tenaga: "45",
+    });
+    expect(JSON.parse(storage.data.get(REGISTRATION_PREFERENCE_KEY) ?? "{}")).toEqual({
+      tenaga: { id: "45", savedAt: NOW + HOUR },
+    });
+
+    // Petugas ikut kedaluwarsa setelah 6 jam sejak dipilih, lalu fallback server.
+    const expiredAt = NOW + HOUR + REGISTRATION_PREFERENCE_TTL_MS;
+    const selection = readRegistrationPreference(storage, expiredAt);
+    expect(selection).toEqual({});
+    expect(storage.data.has(REGISTRATION_PREFERENCE_KEY)).toBe(false);
+    expect(resolveRegistrationDefaults(makeOptions(), null, selection)).toEqual({
+      poscheckId: "06",
+      tenaga: "44",
+    });
+  });
+
+  test("memilih ulang satu field hanya memperpanjang field itu", () => {
+    const storage = new MemoryStorage();
+    rememberRegistrationPreference("poscheckId", "07", storage, NOW);
+    rememberRegistrationPreference("tenaga", "45", storage, NOW);
+    rememberRegistrationPreference("poscheckId", "06", storage, NOW + 5 * HOUR);
+
+    expect(readRegistrationPreference(storage, NOW + REGISTRATION_PREFERENCE_TTL_MS)).toEqual({
+      poscheckId: "06",
+    });
+    expect(
+      readRegistrationPreference(storage, NOW + 5 * HOUR + REGISTRATION_PREFERENCE_TTL_MS - 1),
+    ).toEqual({ poscheckId: "06" });
+    expect(
+      readRegistrationPreference(storage, NOW + 5 * HOUR + REGISTRATION_PREFERENCE_TTL_MS),
+    ).toEqual({});
+  });
+
+  test("format lama tanpa timestamp diabaikan dan dibersihkan", () => {
+    const storage = new MemoryStorage({
+      [REGISTRATION_PREFERENCE_KEY]: JSON.stringify({ poscheckId: "07", tenaga: "45" }),
+    });
+
+    expect(readRegistrationPreference(storage, NOW)).toEqual({});
     expect(storage.data.has(REGISTRATION_PREFERENCE_KEY)).toBe(false);
   });
 
   test("data rusak di storage tidak menghalangi fallback ke default server", () => {
     const storage = new MemoryStorage({ [REGISTRATION_PREFERENCE_KEY]: "{rusak" });
 
-    expect(
-      resolveRegistrationDefaults(makeOptions(), null, readRegistrationPreference(storage)),
-    ).toEqual({ poscheckId: "06", tenaga: "44" });
+    const selection = readRegistrationPreference(storage, NOW);
+    expect(selection).toEqual({});
+    expect(resolveRegistrationDefaults(makeOptions(), null, selection)).toEqual({
+      poscheckId: "06",
+      tenaga: "44",
+    });
+    expect(storage.data.has(REGISTRATION_PREFERENCE_KEY)).toBe(false);
+  });
+
+  test("melupakan satu field dan menghapus key saat keduanya kosong", () => {
+    const storage = new MemoryStorage();
+    rememberRegistrationPreference("poscheckId", "07", storage, NOW);
+    rememberRegistrationPreference("tenaga", "45", storage, NOW);
+
+    forgetRegistrationPreference("poscheckId", storage, NOW + 1000);
+    expect(readRegistrationPreference(storage, NOW + 1000)).toEqual({ tenaga: "45" });
+    expect(storage.data.has(REGISTRATION_PREFERENCE_KEY)).toBe(true);
+
+    forgetRegistrationPreference("tenaga", storage, NOW + 1000);
+    expect(readRegistrationPreference(storage, NOW + 1000)).toEqual({});
+    expect(storage.data.has(REGISTRATION_PREFERENCE_KEY)).toBe(false);
   });
 
   test("storage yang selalu gagal tidak melempar error", () => {
