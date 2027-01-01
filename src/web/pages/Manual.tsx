@@ -700,6 +700,13 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
                     </p>
                   </div>
                   <div className="sm:col-span-2">
+                    <span className="text-muted-foreground">Alamat</span>
+                    <p className="font-medium">
+                      {[patient.patient.alamat, patient.patient.desa].filter(Boolean).join(", ") ||
+                        "-"}
+                    </p>
+                  </div>
+                  <div className="sm:col-span-2">
                     <span className="text-muted-foreground">BPJS</span>
                     <p className="font-medium">
                       {patient.bpjs?.is_bpjs
