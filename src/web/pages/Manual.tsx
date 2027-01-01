@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { describeHadirResult, hadirErrorText } from "@/shared/hadir";
 import { detectIdentifierType, normalizeIdentifier } from "@/shared/identifier";
 import { actionForLookup, identifierKey, lookupReasonLabel } from "@/shared/mode";
+import { formatTanggalLahirUsia } from "@/shared/patient";
 import { resolveRegistrationDefaults } from "@/shared/registrationPreference";
 import type {
   APMLookupResult,
@@ -669,7 +670,7 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
             <CardDescription>
               {fallback
                 ? "Pendaftaran sebagai pasien baru - tidak ada data pasien."
-                : (patient?.patient?.nama ?? "-")}
+                : "Periksa data pasien lalu pilih poli dan dokter."}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
@@ -686,12 +687,19 @@ export function Manual({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => 
 
             {patient?.patient ? (
               <div className="rounded-md border p-4 text-sm">
-                <div className="grid gap-2 sm:grid-cols-2">
+                <p className="text-base font-semibold">{patient.patient.nama || "-"}</p>
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
                   <div>
                     <span className="text-muted-foreground">No. RM</span>
                     <p className="font-medium">{patient.patient.no_rm || "-"}</p>
                   </div>
                   <div>
+                    <span className="text-muted-foreground">Tanggal lahir</span>
+                    <p className="font-medium">
+                      {formatTanggalLahirUsia(patient.patient.tanggal_lahir)}
+                    </p>
+                  </div>
+                  <div className="sm:col-span-2">
                     <span className="text-muted-foreground">BPJS</span>
                     <p className="font-medium">
                       {patient.bpjs?.is_bpjs
